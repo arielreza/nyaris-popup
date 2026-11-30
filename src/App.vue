@@ -29,11 +29,11 @@ onMounted(async () => {
 
 <template>
   <div class="min-h-screen bg-light-surface text-light-on-surface font-body antialiased flex flex-col lg:flex-row overflow-x-hidden w-full max-w-full">
-    <!-- Global Navigation: Desktop Left Sidebar (240px) & Mobile Bottom Nav (72px) -->
+    <!-- Global Navigation: Desktop Left Sidebar (w-64 / 256px) & Mobile Bottom Nav (72px) -->
     <GlobalNavigation v-if="showNav" />
 
-    <!-- Main Content Area with Mobile Bottom Nav Clearance -->
-    <div class="flex-1 min-w-0 overflow-x-hidden w-full max-w-full" :class="{ 'pb-[76px] lg:pb-0': showNav }">
+    <!-- Main Content Area with Desktop Sidebar & Mobile Bottom Nav Clearance -->
+    <div class="flex-1 min-w-0 overflow-x-hidden w-full max-w-full" :class="{ 'pb-[76px] lg:pb-0 lg:pl-64': showNav }">
       <router-view />
     </div>
   </div>

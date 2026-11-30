@@ -89,10 +89,10 @@ const userInitial = computed(() => {
 
 <template>
   <div>
-    <!-- Desktop Left Sidebar (240px wide, sticky full viewport) -->
+    <!-- Desktop Left Sidebar (256px / w-64 wide, fixed full viewport) -->
     <aside
       id="sidebar"
-      class="hidden lg:flex w-[240px] shrink-0 h-screen sticky top-0 overflow-y-auto bg-light-surface-container-lowest border-r border-light-outline-variant flex-col justify-between p-gutter-lg select-none z-40"
+      class="hidden lg:flex lg:fixed lg:inset-y-0 lg:left-0 lg:w-64 lg:h-screen overflow-y-auto bg-light-surface-container-lowest border-r border-light-outline-variant flex-col justify-between p-gutter-lg select-none z-40"
     >
       <div class="flex flex-col gap-gutter-xl">
         <!-- Brand & Title -->

@@ -2049,8 +2049,8 @@ async function copyTenantWaSummary(row) {
 
           <!-- Right-Aligned Action Bar -->
           <div class="flex flex-wrap items-center gap-2 shrink-0 max-w-full">
-            <!-- Active Event Switcher Pill -->
-            <div class="relative inline-flex items-center max-w-full">
+            <!-- Active Event Switcher Pill (Mobile/Tablet only; desktop uses fixed left sidebar) -->
+            <div class="relative inline-flex items-center max-w-full lg:hidden">
               <span class="material-symbols-outlined text-[18px] text-light-primary absolute left-3 pointer-events-none" style="font-variation-settings: 'FILL' 1;" aria-hidden="true">festival</span>
               <select
                 v-model="selectedEventId"
@@ -2109,11 +2109,11 @@ async function copyTenantWaSummary(row) {
               <span class="font-label text-label-md">Salin Rekap WA</span>
             </button>
 
-            <!-- Kunci Admin Button -->
+            <!-- Kunci Admin Button (Mobile/Tablet only; desktop uses fixed left sidebar) -->
             <button
               @click="lockAdmin"
               type="button"
-              class="inline-flex items-center gap-1.5 px-3 py-2 rounded-md bg-light-surface-container-low hover:bg-light-surface-container text-light-on-surface-variant hover:text-light-on-surface border border-light-outline-variant font-label text-label-md transition-colors cursor-pointer shrink-0"
+              class="inline-flex lg:hidden items-center gap-1.5 px-3 py-2 rounded-md bg-light-surface-container-low hover:bg-light-surface-container text-light-on-surface-variant hover:text-light-on-surface border border-light-outline-variant font-label text-label-md transition-colors cursor-pointer shrink-0"
               title="Kunci sesi Admin"
             >
               <Lock class="w-4 h-4 text-light-primary" />
@@ -2174,7 +2174,7 @@ async function copyTenantWaSummary(row) {
               </div>
               <div>
                 <p class="font-headline text-headline-lg font-bold text-light-on-primary font-mono tabular-nums">{{ formatRupiah(totalGross) }}</p>
-                <p class="font-label text-label-sm text-light-on-primary/90 mt-gutter-xs tabular-nums">{{ validTransactions.length }} transaksi non-voided</p>
+                <p class="font-label text-label-sm text-light-on-primary/90 mt-gutter-xs tabular-nums">{{ validTransactions.length }} transaksi valid</p>
               </div>
             </article>
 
@@ -2277,7 +2277,7 @@ async function copyTenantWaSummary(row) {
 
                 <div class="flex flex-wrap items-center justify-between gap-gutter-sm pt-gutter-sm border-t border-light-outline-variant">
                   <span v-if="paymentBreakdown.cashChangeTotal > 0" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">
-                    Diterima: {{ formatRupiah(paymentBreakdown.cashTenderedTotal) }} • Kembalian: -{{ formatRupiah(paymentBreakdown.cashChangeTotal) }}
+                    Diterima: {{ formatRupiah(paymentBreakdown.cashTenderedTotal) }} • Kembalian: {{ formatRupiah(paymentBreakdown.cashChangeTotal) }}
                   </span>
                   <span v-else class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">
                     Fisik kas laci kasir wajib cocok dengan nominal di atas
@@ -2288,25 +2288,9 @@ async function copyTenantWaSummary(row) {
             </div>
 
             <!-- Bottom Visual Split Bar -->
-            <div class="flex flex-col gap-gutter-sm">
-              <div class="w-full h-3 rounded-full bg-light-surface-container overflow-hidden flex gap-0.5" role="img" :aria-label="`Rasio QRIS ${paymentBreakdown.qrisPct}% dan CASH ${paymentBreakdown.cashPct}%`">
-                <div :style="{ width: `${paymentBreakdown.qrisPct}%` }" class="h-full bg-qris transition-all duration-300"></div>
-                <div :style="{ width: `${paymentBreakdown.cashPct}%` }" class="h-full bg-light-primary transition-all duration-300"></div>
-              </div>
-              <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
-                <div class="flex items-center gap-gutter-xs">
-                  <span class="w-2.5 h-2.5 rounded-full bg-qris shrink-0" aria-hidden="true"></span>
-                  <span class="font-mono text-mono-sm text-light-on-surface tabular-nums">
-                    QRIS: {{ paymentBreakdown.qrisPct }}% ({{ formatRupiah(paymentBreakdown.qrisTotal) }})
-                  </span>
-                </div>
-                <div class="flex items-center gap-gutter-xs">
-                  <span class="w-2.5 h-2.5 rounded-full bg-light-primary shrink-0" aria-hidden="true"></span>
-                  <span class="font-mono text-mono-sm text-light-on-surface tabular-nums">
-                    CASH: {{ paymentBreakdown.cashPct }}% ({{ formatRupiah(paymentBreakdown.cashTotal) }})
-                  </span>
-                </div>
-              </div>
+            <div class="w-full h-3 rounded-full bg-light-surface-container overflow-hidden flex gap-0.5" role="img" :aria-label="`Rasio QRIS ${paymentBreakdown.qrisPct}% dan CASH ${paymentBreakdown.cashPct}%`">
+              <div :style="{ width: `${paymentBreakdown.qrisPct}%` }" class="h-full bg-qris transition-all duration-300"></div>
+              <div :style="{ width: `${paymentBreakdown.cashPct}%` }" class="h-full bg-light-primary transition-all duration-300"></div>
             </div>
           </section>
 
@@ -2340,7 +2324,7 @@ async function copyTenantWaSummary(row) {
                       <th scope="col" class="py-gutter-md px-gutter-md font-label text-label-sm text-light-on-surface-variant uppercase">Brand &amp; Kategori</th>
                       <th scope="col" class="py-gutter-md px-gutter-md font-label text-label-sm text-light-on-surface-variant uppercase text-right">Omzet Kotor</th>
                       <th scope="col" class="py-gutter-md px-gutter-md font-label text-label-sm text-qris uppercase text-right font-bold">Potongan Venue</th>
-                      <th scope="col" class="py-gutter-md px-gutter-md font-label text-label-sm text-warning uppercase text-right font-bold">Potongan EO</th>
+                      <th scope="col" class="py-gutter-md px-gutter-md font-label text-label-sm text-warning uppercase text-right font-bold">Potongan Organizer</th>
                       <th scope="col" class="py-gutter-md px-gutter-md font-label text-label-sm text-light-primary uppercase text-right font-bold">Hak Bersih Tenant</th>
                       <th scope="col" class="py-gutter-md px-gutter-md font-label text-label-sm text-light-on-surface-variant uppercase text-center">Status Transfer</th>
                       <th scope="col" class="py-gutter-md px-gutter-md font-label text-label-sm text-light-on-surface-variant uppercase text-right">Aksi</th>
@@ -2473,7 +2457,7 @@ async function copyTenantWaSummary(row) {
                       <span class="font-mono text-mono-md text-qris tabular-nums font-semibold">{{ formatRupiah(row.venueCut) }}</span>
                     </div>
                     <div>
-                      <span class="font-label text-label-sm text-warning font-semibold block">Potongan EO</span>
+                      <span class="font-label text-label-sm text-warning font-semibold block">Potongan Organizer</span>
                       <span class="font-mono text-mono-md text-warning tabular-nums font-semibold">{{ formatRupiah(row.orgCut) }}</span>
                     </div>
                     <div>
