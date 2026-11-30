@@ -3226,7 +3226,7 @@ async function copyTenantWaSummary(row) {
           </div>
 
           <!-- Category Pills -->
-          <div class="flex items-center gap-gutter-xs overflow-x-auto pb-gutter-xs no-scrollbar" role="group" aria-label="Filter kategori brand">
+          <div class="flex items-center gap-2 overflow-x-auto pb-1 lg:flex-wrap lg:overflow-visible lg:pb-0" role="group" aria-label="Filter kategori brand">
             <button
               v-for="pill in masterCategoriesWithCounts"
               :key="pill.key"
