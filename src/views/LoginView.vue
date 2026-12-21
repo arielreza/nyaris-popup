@@ -126,6 +126,22 @@ const showPassword = ref(false)
 const isSubmitting = ref(false)
 const errorMessage = ref('')
 
+function getSafeRedirectPath(rawRedirect) {
+  if (typeof rawRedirect !== 'string') return '/'
+  const trimmed = rawRedirect.trim()
+  if (
+    !trimmed.startsWith('/') ||
+    trimmed.startsWith('//') ||
+    trimmed.startsWith('/\\') ||
+    trimmed.includes('://') ||
+    trimmed === '/login' ||
+    trimmed.startsWith('/login?')
+  ) {
+    return '/'
+  }
+  return trimmed
+}
+
 async function handleLogin() {
   errorMessage.value = ''
   if (!email.value.trim() || !password.value) return
@@ -143,8 +159,8 @@ async function handleLogin() {
     return
   }
 
-  // Redirect to original target or cashier
-  const redirectPath = route.query.redirect || '/'
+  // Redirect safely to internal target or cashier
+  const redirectPath = getSafeRedirectPath(route.query.redirect)
   router.replace(redirectPath)
 }
 </script>

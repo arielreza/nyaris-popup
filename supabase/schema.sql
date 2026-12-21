@@ -771,3 +771,154 @@ BEGIN
     AND LOWER(TRIM(t.name)) = LOWER(TRIM(mt.name));
 END $$;
 
+
+-- =============================================================================
+-- SERVER-SIDE ADMIN / SUPERVISOR PIN SECURITY (pgcrypto + SECURITY DEFINER)
+-- =============================================================================
+-- Protected configuration table storing bcrypt-hashed Admin/Supervisor PIN.
+-- Direct SELECT/INSERT/UPDATE/DELETE is completely revoked from anon & authenticated.
+-- Verification and Void authorization execute exclusively via SECURITY DEFINER RPCs.
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS app_settings (
+    key         text        PRIMARY KEY,
+    value_hash  text        NOT NULL,
+    updated_at  timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE app_settings ENABLE ROW LEVEL SECURITY;
+
+-- Zero direct table access for public / anon / authenticated roles
+DROP POLICY IF EXISTS anon_all_app_settings ON app_settings;
+DROP POLICY IF EXISTS authenticated_all_app_settings ON app_settings;
+REVOKE ALL ON TABLE app_settings FROM PUBLIC, anon, authenticated;
+
+-- Seed initial default PIN ('000000') ONLY if admin_pin_hash does not exist yet.
+-- IMPORTANT: Immediately change the PIN in Supabase SQL Editor for production!
+DO $$
+BEGIN
+    SET LOCAL search_path = public, extensions;
+    INSERT INTO app_settings (key, value_hash, updated_at)
+    VALUES ('admin_pin_hash', crypt('000000', gen_salt('bf', 10)), now())
+    ON CONFLICT (key) DO NOTHING;
+END $$;
+
+-- -----------------------------------------------------------------------------
+-- RPC: verify_admin_pin(p_pin text) -> boolean
+-- -----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION verify_admin_pin(p_pin text)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+    v_hash text;
+BEGIN
+    IF auth.uid() IS NULL THEN
+        RAISE EXCEPTION 'Autentikasi staf diperlukan.';
+    END IF;
+
+    IF p_pin IS NULL OR TRIM(p_pin) = '' THEN
+        RETURN false;
+    END IF;
+
+    SELECT value_hash
+    INTO v_hash
+    FROM app_settings
+    WHERE key = 'admin_pin_hash';
+
+    IF NOT FOUND OR v_hash IS NULL THEN
+        RETURN false;
+    END IF;
+
+    RETURN crypt(p_pin, v_hash) = v_hash;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION verify_admin_pin(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION verify_admin_pin(text) TO authenticated;
+
+-- -----------------------------------------------------------------------------
+-- RPC: void_transaction_with_pin(p_transaction_id uuid, p_pin text, p_reason text)
+-- -----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION void_transaction_with_pin(
+    p_transaction_id uuid,
+    p_pin            text,
+    p_reason         text DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+    v_is_valid boolean;
+    v_tx       record;
+    v_reason   text;
+BEGIN
+    IF auth.uid() IS NULL THEN
+        RAISE EXCEPTION 'Autentikasi staf diperlukan.';
+    END IF;
+
+    IF p_transaction_id IS NULL THEN
+        RETURN jsonb_build_object(
+            'success', false,
+            'code',    'INVALID_INPUT',
+            'error',   'ID transaksi tidak valid.'
+        );
+    END IF;
+
+    v_is_valid := verify_admin_pin(p_pin);
+    IF NOT COALESCE(v_is_valid, false) THEN
+        RETURN jsonb_build_object(
+            'success', false,
+            'code',    'INVALID_PIN',
+            'error',   'PIN Supervisor / Admin salah!'
+        );
+    END IF;
+
+    SELECT id, receipt_code, status
+    INTO v_tx
+    FROM transactions
+    WHERE id = p_transaction_id
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RETURN jsonb_build_object(
+            'success', false,
+            'code',    'NOT_FOUND',
+            'error',   'Transaksi tidak ditemukan.'
+        );
+    END IF;
+
+    IF v_tx.status IN ('VOID', 'VOIDED') THEN
+        RETURN jsonb_build_object(
+            'success', false,
+            'code',    'ALREADY_VOID',
+            'error',   'Transaksi ini sudah pernah di-void.'
+        );
+    END IF;
+
+    v_reason := COALESCE(NULLIF(TRIM(p_reason), ''), 'Voided by supervisor');
+
+    UPDATE transactions
+    SET
+        status      = 'VOIDED',
+        void_reason = v_reason,
+        voided_at   = now()
+    WHERE id = p_transaction_id;
+
+    RETURN jsonb_build_object(
+        'success',      true,
+        'id',           v_tx.id,
+        'receipt_code', v_tx.receipt_code,
+        'status',       'VOIDED',
+        'void_reason',  v_reason
+    );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION void_transaction_with_pin(uuid, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION void_transaction_with_pin(uuid, text, text) TO authenticated;
+

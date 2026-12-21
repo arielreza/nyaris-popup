@@ -59,16 +59,16 @@ async function handleLogout() {
   router.push('/login')
 }
 
-// ─── PIN Gate State ───────────────────────────────────────────────────────────
+// ─── PIN Gate State (Server-Side RPC Verification) ───────────────────────────
 
-const ADMIN_PIN = import.meta.env.VITE_ADMIN_PIN || '000000'
 const isUnlocked = ref(false)
 const enteredPin = ref('')
 const pinError = ref('')
 const isShaking = ref(false)
+const verifyingPin = ref(false)
 
 function appendDigit(digit) {
-  if (enteredPin.value.length >= 6) return
+  if (verifyingPin.value || enteredPin.value.length >= 6) return
   pinError.value = ''
   enteredPin.value += digit
   if (enteredPin.value.length === 6) {
@@ -77,6 +77,7 @@ function appendDigit(digit) {
 }
 
 function deleteDigit() {
+  if (verifyingPin.value) return
   pinError.value = ''
   if (enteredPin.value.length > 0) {
     enteredPin.value = enteredPin.value.slice(0, -1)
@@ -84,29 +85,55 @@ function deleteDigit() {
 }
 
 function clearPin() {
+  if (verifyingPin.value) return
   pinError.value = ''
   enteredPin.value = ''
 }
 
-async function verifyPin() {
-  if (enteredPin.value === ADMIN_PIN) {
-    sessionStorage.setItem('popuppos_admin_unlocked', 'true')
-    isUnlocked.value = true
-    pinError.value = ''
+function triggerPinError(message) {
+  pinError.value = message
+  isShaking.value = true
+  setTimeout(() => {
+    isShaking.value = false
     enteredPin.value = ''
-    await Promise.all([fetchEvents(), fetchMasterTenants()])
-    subscribeMasterRealtime()
-    if (events.value.length && !selectedEventId.value) {
-      const match = globalEventId.value && events.value.find((e) => e.id === globalEventId.value)
-      selectedEventId.value = match ? match.id : events.value[0].id
+  }, 600)
+}
+
+async function verifyPin() {
+  if (verifyingPin.value) return
+  const pinAttempt = enteredPin.value
+  if (pinAttempt.length < 6) return
+
+  verifyingPin.value = true
+  pinError.value = ''
+  try {
+    const { data: isValid, error } = await supabase.rpc('verify_admin_pin', {
+      p_pin: pinAttempt,
+    })
+
+    if (error) {
+      triggerPinError('Gagal memverifikasi PIN. Periksa koneksi Anda.')
+      return
     }
-  } else {
-    pinError.value = 'PIN salah, coba lagi'
-    isShaking.value = true
-    setTimeout(() => {
-      isShaking.value = false
+
+    if (isValid === true) {
+      sessionStorage.setItem('popuppos_admin_unlocked', 'true')
+      isUnlocked.value = true
+      pinError.value = ''
       enteredPin.value = ''
-    }, 600)
+      await Promise.all([fetchEvents(), fetchMasterTenants()])
+      subscribeMasterRealtime()
+      if (events.value.length && !selectedEventId.value) {
+        const match = globalEventId.value && events.value.find((e) => e.id === globalEventId.value)
+        selectedEventId.value = match ? match.id : events.value[0].id
+      }
+    } else {
+      triggerPinError('PIN salah, coba lagi')
+    }
+  } catch (err) {
+    triggerPinError('Gagal memverifikasi PIN. Periksa koneksi Anda.')
+  } finally {
+    verifyingPin.value = false
   }
 }
 
@@ -2006,7 +2033,11 @@ async function copyTenantWaSummary(row) {
 
       <!-- Error / Helper Message -->
       <div class="h-6 mb-5 flex items-center justify-center">
-        <p v-if="pinError" class="text-xs font-semibold text-light-error">
+        <p v-if="verifyingPin" class="text-xs font-semibold text-light-primary inline-flex items-center gap-1.5">
+          <Loader2 class="w-3.5 h-3.5 animate-spin" />
+          Memverifikasi PIN…
+        </p>
+        <p v-else-if="pinError" class="text-xs font-semibold text-light-error">
           {{ pinError }}
         </p>
         <p v-else class="text-[11px] font-body text-light-on-surface-variant">

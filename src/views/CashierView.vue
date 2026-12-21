@@ -1249,9 +1249,7 @@ function removeFromCart(index) {
   cart.value.splice(index, 1)
 }
 
-// ─── Void Modal with Supervisor PIN ──────────────────────────────────────────
-
-const ADMIN_PIN = import.meta.env.VITE_ADMIN_PIN || '000000'
+// ─── Void Modal with Server-Side Supervisor PIN ──────────────────────────────
 
 const voidModal = ref({
   open: false,
@@ -1302,24 +1300,29 @@ function deleteVoidPinDigit() {
 }
 
 async function confirmVoid() {
-  const { transaction, reason, pin } = voidModal.value
-  if (!reason.trim()) return
-  if (pin !== ADMIN_PIN) {
-    voidModal.value.pinError = 'PIN Supervisor / Admin salah!'
-    return
-  }
+  const { transaction, reason, pin, processing } = voidModal.value
+  if (processing || !transaction || !reason.trim() || !pin || pin.length < 6) return
+
   voidModal.value.pinError = ''
   voidModal.value.processing = true
   try {
-    const { error } = await supabase
-      .from('transactions')
-      .update({
-        status: 'VOIDED',
-        void_reason: reason.trim(),
-        voided_at: new Date().toISOString()
-      })
-      .eq('id', transaction.id)
+    const { data, error } = await supabase.rpc('void_transaction_with_pin', {
+      p_transaction_id: transaction.id,
+      p_pin: pin,
+      p_reason: reason.trim()
+    })
     if (error) throw error
+
+    if (!data?.success) {
+      if (data?.code === 'INVALID_PIN') {
+        voidModal.value.pinError = data.error || 'PIN Supervisor / Admin salah!'
+        voidModal.value.pin = ''
+      } else {
+        showError(data?.error || 'Gagal void transaksi.')
+      }
+      return
+    }
+
     showSuccess('Transaksi berhasil di-void.')
     closeVoidModal()
     await fetchRecentTransactions()

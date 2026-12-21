@@ -48,8 +48,9 @@ watch(
 )
 
 async function handleLogout() {
+  selectEventId('')
   await signOut()
-  router.push('/login')
+  router.replace('/login')
 }
 
 function handleLockAdmin() {

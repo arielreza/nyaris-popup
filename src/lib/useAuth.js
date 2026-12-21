@@ -1,11 +1,27 @@
 import { ref, computed } from 'vue'
 import { supabase } from '@/lib/supabase.js'
+import router from '@/router/index.js'
 
 const user = ref(null)
 const session = ref(null)
 const loading = ref(true)
 const error = ref(null)
 let isInitialized = false
+
+function clearAppSessionStorage() {
+  try {
+    const keysToRemove = []
+    for (let i = 0; i < sessionStorage.length; i++) {
+      const key = sessionStorage.key(i)
+      if (key && key.startsWith('popuppos_')) {
+        keysToRemove.push(key)
+      }
+    }
+    keysToRemove.forEach((key) => sessionStorage.removeItem(key))
+  } catch (err) {
+    console.warn('Failed to clear sessionStorage keys:', err?.message)
+  }
+}
 
 export function useAuth() {
   async function initAuth() {
@@ -29,6 +45,20 @@ export function useAuth() {
       session.value = newSession
       user.value = newSession?.user || null
       loading.value = false
+
+      if (!newSession) {
+        clearAppSessionStorage()
+        window.dispatchEvent(new Event('lock-admin'))
+
+        const currentRoute = router.currentRoute.value
+        if (currentRoute?.meta?.requiresAuth && currentRoute.name !== 'Login') {
+          const targetPath = currentRoute.fullPath
+          router.replace({
+            path: '/login',
+            query: targetPath && targetPath !== '/' ? { redirect: targetPath } : undefined,
+          })
+        }
+      }
     })
   }
 
@@ -54,11 +84,14 @@ export function useAuth() {
 
   async function signOut() {
     loading.value = true
+    clearAppSessionStorage()
+    window.dispatchEvent(new Event('lock-admin'))
     try {
       await supabase.auth.signOut()
     } catch (err) {
       console.warn('Sign out warning:', err.message)
     } finally {
+      clearAppSessionStorage()
       session.value = null
       user.value = null
       loading.value = false
