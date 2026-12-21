@@ -66,6 +66,17 @@ DO $$ BEGIN
   ALTER TABLE events ADD CONSTRAINT events_status_check CHECK (status IN ('ACTIVE', 'COMPLETED'));
 EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
+DO $$ BEGIN
+  ALTER TABLE events DROP CONSTRAINT IF EXISTS events_venue_share_percent_check;
+  ALTER TABLE events ADD CONSTRAINT events_venue_share_percent_check
+    CHECK (COALESCE(venue_share_percent, 0) >= 0 AND COALESCE(venue_share_percent, 0) <= 100);
+  ALTER TABLE events DROP CONSTRAINT IF EXISTS events_organizer_share_percent_check;
+  ALTER TABLE events ADD CONSTRAINT events_organizer_share_percent_check
+    CHECK (COALESCE(organizer_share_percent, 0) >= 0 AND COALESCE(organizer_share_percent, 0) <= 100);
+  ALTER TABLE events DROP CONSTRAINT IF EXISTS events_total_share_percent_check;
+  ALTER TABLE events ADD CONSTRAINT events_total_share_percent_check
+    CHECK (COALESCE(venue_share_percent, 0) + COALESCE(organizer_share_percent, 0) <= 100);
+END $$;
 
 -- ---------------------------------------------------------------------------
 -- tenants
@@ -91,6 +102,17 @@ CREATE TABLE IF NOT EXISTS tenants (
 ALTER TABLE tenants ADD COLUMN IF NOT EXISTS venue_share_percent numeric DEFAULT 10.0;
 ALTER TABLE tenants ADD COLUMN IF NOT EXISTS organizer_share_percent numeric DEFAULT 0.0;
 ALTER TABLE tenants ADD COLUMN IF NOT EXISTS master_tenant_id uuid REFERENCES master_tenants(id) ON DELETE SET NULL;
+DO $$ BEGIN
+  ALTER TABLE tenants DROP CONSTRAINT IF EXISTS tenants_venue_share_percent_check;
+  ALTER TABLE tenants ADD CONSTRAINT tenants_venue_share_percent_check
+    CHECK (COALESCE(venue_share_percent, 0) >= 0 AND COALESCE(venue_share_percent, 0) <= 100);
+  ALTER TABLE tenants DROP CONSTRAINT IF EXISTS tenants_organizer_share_percent_check;
+  ALTER TABLE tenants ADD CONSTRAINT tenants_organizer_share_percent_check
+    CHECK (COALESCE(organizer_share_percent, 0) >= 0 AND COALESCE(organizer_share_percent, 0) <= 100);
+  ALTER TABLE tenants DROP CONSTRAINT IF EXISTS tenants_total_share_percent_check;
+  ALTER TABLE tenants ADD CONSTRAINT tenants_total_share_percent_check
+    CHECK (COALESCE(venue_share_percent, 0) + COALESCE(organizer_share_percent, 0) <= 100);
+END $$;
 
 -- ---------------------------------------------------------------------------
 -- transactions
@@ -98,7 +120,7 @@ ALTER TABLE tenants ADD COLUMN IF NOT EXISTS master_tenant_id uuid REFERENCES ma
 CREATE TABLE IF NOT EXISTS transactions (
     id              uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
     event_id        uuid        REFERENCES events(id),
-    receipt_code    text        UNIQUE,
+    receipt_code    text,
     client_tx_id    uuid,
     payment_method  text        CHECK (payment_method IN ('QRIS', 'CASH')),
     total_amount    numeric     DEFAULT 0,
@@ -108,7 +130,8 @@ CREATE TABLE IF NOT EXISTS transactions (
                                 CHECK (status IN ('COMPLETED', 'VOIDED', 'VOID')),
     void_reason     text,
     voided_at       timestamptz,
-    created_at      timestamptz DEFAULT now()
+    created_at      timestamptz DEFAULT now(),
+    CONSTRAINT transactions_event_receipt_code_unique UNIQUE (event_id, receipt_code)
 );
 
 -- Safe migration columns and constraints for existing transactions
@@ -118,9 +141,19 @@ ALTER TABLE transactions ADD COLUMN IF NOT EXISTS void_reason text;
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS voided_at timestamptz;
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS client_tx_id uuid;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_transactions_client_tx_id_unique ON transactions (client_tx_id) WHERE client_tx_id IS NOT NULL;
+ALTER TABLE transactions DROP CONSTRAINT IF EXISTS transactions_receipt_code_key;
+DO $$ BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'transactions_event_receipt_code_unique'
+  ) THEN
+    ALTER TABLE transactions ADD CONSTRAINT transactions_event_receipt_code_unique UNIQUE (event_id, receipt_code);
+  END IF;
+END $$;
 DO $$ BEGIN
   ALTER TABLE transactions DROP CONSTRAINT IF EXISTS transactions_status_check;
   ALTER TABLE transactions ADD CONSTRAINT transactions_status_check CHECK (status IN ('COMPLETED', 'VOIDED', 'VOID'));
+  ALTER TABLE transactions DROP CONSTRAINT IF EXISTS transactions_total_amount_check;
+  ALTER TABLE transactions ADD CONSTRAINT transactions_total_amount_check CHECK (COALESCE(total_amount, 0) >= 0);
 EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
@@ -146,6 +179,38 @@ CREATE TABLE IF NOT EXISTS transaction_items (
 ALTER TABLE transaction_items ADD COLUMN IF NOT EXISTS venue_share_percent numeric DEFAULT 0.0;
 ALTER TABLE transaction_items ADD COLUMN IF NOT EXISTS organizer_share_percent numeric DEFAULT 0.0;
 ALTER TABLE transaction_items ADD COLUMN IF NOT EXISTS venue_cut numeric DEFAULT 0.0;
+DO $$ BEGIN
+  ALTER TABLE transaction_items DROP CONSTRAINT IF EXISTS transaction_items_gross_amount_check;
+  ALTER TABLE transaction_items ADD CONSTRAINT transaction_items_gross_amount_check
+    CHECK (gross_amount > 0);
+  ALTER TABLE transaction_items DROP CONSTRAINT IF EXISTS transaction_items_venue_share_percent_check;
+  ALTER TABLE transaction_items ADD CONSTRAINT transaction_items_venue_share_percent_check
+    CHECK (COALESCE(venue_share_percent, 0) >= 0 AND COALESCE(venue_share_percent, 0) <= 100);
+  ALTER TABLE transaction_items DROP CONSTRAINT IF EXISTS transaction_items_organizer_share_percent_check;
+  ALTER TABLE transaction_items ADD CONSTRAINT transaction_items_organizer_share_percent_check
+    CHECK (COALESCE(organizer_share_percent, 0) >= 0 AND COALESCE(organizer_share_percent, 0) <= 100);
+  ALTER TABLE transaction_items DROP CONSTRAINT IF EXISTS transaction_items_total_share_percent_check;
+  ALTER TABLE transaction_items ADD CONSTRAINT transaction_items_total_share_percent_check
+    CHECK (COALESCE(venue_share_percent, 0) + COALESCE(organizer_share_percent, 0) <= 100);
+END $$;
+
+
+-- =============================================================================
+-- INDEXES (Foreign Keys & Anti-Duplicate Guards)
+-- =============================================================================
+CREATE INDEX IF NOT EXISTS idx_tenants_event_id ON tenants (event_id);
+CREATE INDEX IF NOT EXISTS idx_tenants_master_tenant_id ON tenants (master_tenant_id);
+CREATE INDEX IF NOT EXISTS idx_transactions_event_created ON transactions (event_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_transaction_items_transaction_id ON transaction_items (transaction_id);
+CREATE INDEX IF NOT EXISTS idx_transaction_items_tenant_id ON transaction_items (tenant_id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_master_tenants_name_unique
+    ON master_tenants (LOWER(TRIM(name)));
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tenants_event_name_unique
+    ON tenants (event_id, LOWER(TRIM(name)));
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tenants_event_booth_unique
+    ON tenants (event_id, LOWER(TRIM(booth_number)))
+    WHERE NULLIF(TRIM(booth_number), '') IS NOT NULL;
 
 
 -- =============================================================================
@@ -157,18 +222,21 @@ RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
 BEGIN
-    -- Backwards compatibility: If legacy caller only provided share_percent
-    IF (NEW.venue_share_percent IS NULL OR NEW.venue_share_percent = 0) 
-       AND (NEW.organizer_share_percent IS NULL OR NEW.organizer_share_percent = 0)
-       AND (NEW.share_percent IS NOT NULL AND NEW.share_percent > 0) THEN
+    -- Backwards compatibility ONLY when both split columns are NULL (explicit 0% is preserved)
+    IF NEW.venue_share_percent IS NULL
+       AND NEW.organizer_share_percent IS NULL
+       AND NEW.share_percent IS NOT NULL
+       AND NEW.share_percent > 0 THEN
         NEW.venue_share_percent     := NEW.share_percent;
         NEW.organizer_share_percent := 0.0;
     END IF;
 
-    NEW.venue_cut     := ROUND(NEW.gross_amount * (COALESCE(NEW.venue_share_percent, 0) / 100.0), 0);
-    NEW.organizer_cut := ROUND(NEW.gross_amount * (COALESCE(NEW.organizer_share_percent, 0) / 100.0), 0);
-    NEW.share_percent := COALESCE(NEW.venue_share_percent, 0) + COALESCE(NEW.organizer_share_percent, 0);
-    NEW.tenant_net    := NEW.gross_amount - NEW.venue_cut - NEW.organizer_cut;
+    NEW.venue_share_percent     := COALESCE(NEW.venue_share_percent, 0.0);
+    NEW.organizer_share_percent := COALESCE(NEW.organizer_share_percent, 0.0);
+    NEW.venue_cut               := ROUND(NEW.gross_amount * (NEW.venue_share_percent / 100.0), 0);
+    NEW.organizer_cut           := ROUND(NEW.gross_amount * (NEW.organizer_share_percent / 100.0), 0);
+    NEW.share_percent           := NEW.venue_share_percent + NEW.organizer_share_percent;
+    NEW.tenant_net              := NEW.gross_amount - NEW.venue_cut - NEW.organizer_cut;
 
     RETURN NEW;
 END;
@@ -184,12 +252,11 @@ CREATE TRIGGER trg_compute_item_cuts
 
 
 -- =============================================================================
--- TRIGGER: Sequential Collision-Free Receipt Code (<PREFIX>-0001)
+-- TRIGGER: Sequential Collision-Free Receipt Code (<PREFIX>-0001 per Event)
 -- =============================================================================
--- Locks/counts existing transactions for NEW.event_id using pg_advisory_xact_lock
--- and assigns a sequential, collision-free code formatted as <PREFIX>-0001.
--- Prefix is derived from the first 3 alphanumeric uppercase characters of events.name
--- (defaulting to 'POS'), overriding any empty, null, or 'AUTO' client placeholder.
+-- Locks per event using pg_advisory_xact_lock and derives the next sequential
+-- number from MAX existing numeric suffix for (event_id, prefix) instead of
+-- COUNT(*) + 1, preventing collisions across events or after deleting voids.
 -- =============================================================================
 
 CREATE OR REPLACE FUNCTION generate_receipt_code()
@@ -203,10 +270,12 @@ DECLARE
 BEGIN
     -- Only generate if NEW.receipt_code is NULL, empty, or 'AUTO'
     IF NEW.receipt_code IS NULL OR TRIM(NEW.receipt_code) = '' OR UPPER(TRIM(NEW.receipt_code)) = 'AUTO' THEN
-        -- Concurrency-safe advisory transaction lock per event
+        -- Concurrency-safe advisory transaction lock scoped per event
         IF NEW.event_id IS NOT NULL THEN
-            PERFORM pg_advisory_xact_lock(hashtext(NEW.event_id::text));
+            PERFORM pg_advisory_xact_lock(hashtext('receipt_code:' || NEW.event_id::text));
             SELECT name INTO v_event_name FROM events WHERE id = NEW.event_id;
+        ELSE
+            PERFORM pg_advisory_xact_lock(hashtext('receipt_code:global'));
         END IF;
 
         -- Extract prefix (first 3 alphanumeric uppercase chars), fallback to 'POS'
@@ -223,13 +292,17 @@ BEGIN
             v_prefix := 'POS';
         END IF;
 
-        -- Count existing transactions for this event + 1
-        SELECT COALESCE(COUNT(*), 0) + 1
+        -- Use MAX numeric suffix + 1 for this event & prefix (safe against deletions)
+        SELECT COALESCE(
+            MAX(SUBSTRING(receipt_code FROM '([0-9]+)$')::integer),
+            0
+        ) + 1
         INTO v_seq
         FROM transactions
-        WHERE event_id = NEW.event_id;
+        WHERE event_id IS NOT DISTINCT FROM NEW.event_id
+          AND receipt_code ~ ('^' || v_prefix || '-[0-9]+$');
 
-        NEW.receipt_code := v_prefix || '-' || LPAD(v_seq::text, 4, '0');
+        NEW.receipt_code := v_prefix || '-' || LPAD(v_seq::text, GREATEST(4, LENGTH(v_seq::text)), '0');
     END IF;
 
     RETURN NEW;
@@ -241,6 +314,195 @@ CREATE TRIGGER trg_generate_receipt_code
     BEFORE INSERT ON transactions
     FOR EACH ROW
     EXECUTE FUNCTION generate_receipt_code();
+
+
+-- =============================================================================
+-- ATOMIC RPC: create_pos_transaction (SECURITY INVOKER)
+-- =============================================================================
+-- Saves transaction header and all transaction_items inside a single atomic
+-- PostgreSQL transaction with idempotency via p_client_tx_id.
+-- Uses authoritative revenue-share percentages from the tenants table.
+-- =============================================================================
+
+CREATE OR REPLACE FUNCTION create_pos_transaction(
+    p_event_id       uuid,
+    p_client_tx_id   uuid,
+    p_payment_method text,
+    p_cash_tendered  numeric DEFAULT NULL,
+    p_items          jsonb   DEFAULT '[]'::jsonb
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $$
+DECLARE
+    v_event          record;
+    v_existing       record;
+    v_tx             record;
+    v_elem           jsonb;
+    v_tenant_id      uuid;
+    v_gross          numeric;
+    v_total_amount   numeric := 0;
+    v_cash_tendered  numeric := NULL;
+    v_change_amount  numeric := NULL;
+    v_inserted_count integer := 0;
+BEGIN
+    IF p_event_id IS NULL THEN
+        RAISE EXCEPTION 'Event wajib dipilih sebelum memproses pembayaran.';
+    END IF;
+
+    IF p_payment_method NOT IN ('QRIS', 'CASH') THEN
+        RAISE EXCEPTION 'Metode pembayaran tidak valid: %', COALESCE(p_payment_method, 'NULL');
+    END IF;
+
+    IF p_items IS NULL OR jsonb_typeof(p_items) <> 'array' OR jsonb_array_length(p_items) = 0 THEN
+        RAISE EXCEPTION 'Keranjang belanja tidak boleh kosong.';
+    END IF;
+
+    -- Idempotency check (concurrency-safe per client_tx_id)
+    IF p_client_tx_id IS NOT NULL THEN
+        PERFORM pg_advisory_xact_lock(hashtext('client_tx:' || p_client_tx_id::text));
+
+        SELECT id, receipt_code, created_at, total_amount, cash_tendered, change_amount
+        INTO v_existing
+        FROM transactions
+        WHERE client_tx_id = p_client_tx_id
+        LIMIT 1;
+
+        IF FOUND THEN
+            RETURN jsonb_build_object(
+                'id',             v_existing.id,
+                'receipt_code',   v_existing.receipt_code,
+                'created_at',     v_existing.created_at,
+                'total_amount',   v_existing.total_amount,
+                'cash_tendered',  v_existing.cash_tendered,
+                'change_amount',  v_existing.change_amount,
+                'idempotent_hit', true
+            );
+        END IF;
+    END IF;
+
+    -- Verify target event exists and is active
+    SELECT id, name, status, is_active
+    INTO v_event
+    FROM events
+    WHERE id = p_event_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Event tidak ditemukan.';
+    END IF;
+
+    IF UPPER(COALESCE(v_event.status, CASE WHEN COALESCE(v_event.is_active, true) THEN 'ACTIVE' ELSE 'COMPLETED' END)) <> 'ACTIVE' THEN
+        RAISE EXCEPTION 'Event "%" sudah berstatus COMPLETED dan tidak dapat menerima transaksi baru.', v_event.name;
+    END IF;
+
+    -- Validate all cart items and calculate authoritative total
+    FOR v_elem IN SELECT * FROM jsonb_array_elements(p_items)
+    LOOP
+        v_tenant_id := NULLIF(v_elem->>'tenant_id', '')::uuid;
+        v_gross     := (v_elem->>'gross_amount')::numeric;
+
+        IF v_tenant_id IS NULL THEN
+            RAISE EXCEPTION 'Item keranjang tidak memiliki tenant yang valid.';
+        END IF;
+
+        IF v_gross IS NULL OR v_gross <= 0 THEN
+            RAISE EXCEPTION 'Nominal setiap item harus lebih besar dari Rp 0.';
+        END IF;
+
+        PERFORM 1
+        FROM tenants
+        WHERE id = v_tenant_id
+          AND event_id = p_event_id;
+
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'Salah satu booth di keranjang sudah tidak terdaftar pada event ini. Silakan perbarui keranjang.';
+        END IF;
+
+        v_total_amount := v_total_amount + v_gross;
+    END LOOP;
+
+    -- Validate cash tendered & change
+    IF p_payment_method = 'CASH' THEN
+        IF p_cash_tendered IS NULL OR p_cash_tendered = 0 THEN
+            v_cash_tendered := v_total_amount;
+            v_change_amount := 0;
+        ELSIF p_cash_tendered < v_total_amount THEN
+            RAISE EXCEPTION 'Uang tunai diterima kurang dari total belanja.';
+        ELSE
+            v_cash_tendered := p_cash_tendered;
+            v_change_amount := p_cash_tendered - v_total_amount;
+        END IF;
+    END IF;
+
+    -- 1. Insert transaction header (trigger assigns sequential receipt_code)
+    INSERT INTO transactions (
+        event_id,
+        receipt_code,
+        client_tx_id,
+        payment_method,
+        total_amount,
+        cash_tendered,
+        change_amount,
+        status
+    )
+    VALUES (
+        p_event_id,
+        'AUTO',
+        p_client_tx_id,
+        p_payment_method,
+        v_total_amount,
+        v_cash_tendered,
+        v_change_amount,
+        'COMPLETED'
+    )
+    RETURNING id, receipt_code, created_at
+    INTO v_tx;
+
+    -- 2. Insert all transaction items atomically using authoritative tenant share %
+    INSERT INTO transaction_items (
+        transaction_id,
+        tenant_id,
+        item_note,
+        gross_amount,
+        share_percent,
+        venue_share_percent,
+        organizer_share_percent
+    )
+    SELECT
+        v_tx.id,
+        t.id,
+        NULLIF(TRIM(COALESCE(elem->>'item_note', '')), ''),
+        (elem->>'gross_amount')::numeric,
+        COALESCE(t.venue_share_percent, 0) + COALESCE(t.organizer_share_percent, 0),
+        COALESCE(t.venue_share_percent, 0),
+        COALESCE(t.organizer_share_percent, 0)
+    FROM jsonb_array_elements(p_items) AS elem
+    JOIN tenants t
+      ON t.id = (elem->>'tenant_id')::uuid
+     AND t.event_id = p_event_id;
+
+    GET DIAGNOSTICS v_inserted_count = ROW_COUNT;
+
+    IF v_inserted_count <> jsonb_array_length(p_items) THEN
+        RAISE EXCEPTION 'Gagal menyimpan seluruh item transaksi. Transaksi dibatalkan.';
+    END IF;
+
+    RETURN jsonb_build_object(
+        'id',             v_tx.id,
+        'receipt_code',   v_tx.receipt_code,
+        'created_at',     v_tx.created_at,
+        'total_amount',   v_total_amount,
+        'cash_tendered',  v_cash_tendered,
+        'change_amount',  v_change_amount,
+        'idempotent_hit', false
+    );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION create_pos_transaction(uuid, uuid, text, numeric, jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION create_pos_transaction(uuid, uuid, text, numeric, jsonb) TO authenticated;
 
 
 -- =============================================================================

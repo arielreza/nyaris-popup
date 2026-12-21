@@ -300,10 +300,28 @@ const selectedEvent = computed(() =>
 )
 
 // transaction_items joined with their transaction (payment_method, status)
-// We only count non-VOIDED transactions
+// We only count non-VOID / non-VOIDED transactions
 const validItems = computed(() =>
-  transactionItems.value.filter((i) => i.transactions?.status !== 'VOIDED')
+  transactionItems.value.filter(
+    (i) => i.transactions?.status !== 'VOID' && i.transactions?.status !== 'VOIDED'
+  )
 )
+
+function validateSharePercentages(venueShare, orgShare) {
+  if (!Number.isFinite(venueShare) || !Number.isFinite(orgShare)) {
+    return 'Persentase bagi hasil harus berupa angka yang valid.'
+  }
+  if (venueShare < 0 || venueShare > 100) {
+    return 'Bagian Venue % harus berada di antara 0% sampai 100%.'
+  }
+  if (orgShare < 0 || orgShare > 100) {
+    return 'Bagian Organizer % harus berada di antara 0% sampai 100%.'
+  }
+  if (venueShare + orgShare > 100) {
+    return `Total potongan (${venueShare + orgShare}%) tidak boleh melebihi 100%.`
+  }
+  return null
+}
 
 const totalGross = computed(() =>
   validItems.value.reduce((s, i) => s + Number(i.gross_amount || 0), 0)
@@ -524,13 +542,20 @@ onUnmounted(() => {
 async function createEvent() {
   createEventError.value = ''
   if (!newEvent.value.name.trim()) {
-    createEventError.value = 'Event name is required.'
+    createEventError.value = 'Nama event wajib diisi.'
     return
   }
-  creatingEvent.value = true
-  const formattedDates = formatEventDates(eventStartDate.value, eventEndDate.value)
   const venueShare = Number(newEvent.value.venue_share_percent ?? 10)
   const orgShare = Number(newEvent.value.organizer_share_percent ?? 0)
+  const shareError = validateSharePercentages(venueShare, orgShare)
+  if (shareError) {
+    createEventError.value = shareError
+    showToast('error', shareError)
+    return
+  }
+
+  creatingEvent.value = true
+  const formattedDates = formatEventDates(eventStartDate.value, eventEndDate.value)
   const totalDefaultShare = venueShare + orgShare
 
   const { data, error } = await supabase
@@ -610,9 +635,16 @@ async function addTenant() {
     return
   }
 
-  addingTenant.value = true
   const venueShare = Number(newTenant.value.venue_share_percent ?? 10)
   const orgShare = Number(newTenant.value.organizer_share_percent ?? 0)
+  const shareError = validateSharePercentages(venueShare, orgShare)
+  if (shareError) {
+    addTenantError.value = shareError
+    showToast('error', shareError)
+    return
+  }
+
+  addingTenant.value = true
   const totalShare = venueShare + orgShare
 
   // Auto-sync or link to master_tenants directory
@@ -847,13 +879,20 @@ function openEditEvent() {
 async function saveEditEvent() {
   editEventError.value = ''
   if (!editEventForm.value.name.trim()) {
-    editEventError.value = 'Event name is required.'
+    editEventError.value = 'Nama event wajib diisi.'
+    return
+  }
+
+  const venueShare = Number(editEventForm.value.venue_share_percent ?? 10)
+  const orgShare = Number(editEventForm.value.organizer_share_percent ?? 0)
+  const shareError = validateSharePercentages(venueShare, orgShare)
+  if (shareError) {
+    editEventError.value = shareError
+    showToast('error', shareError)
     return
   }
 
   savingEditEvent.value = true
-  const venueShare = Number(editEventForm.value.venue_share_percent ?? 10)
-  const orgShare = Number(editEventForm.value.organizer_share_percent ?? 0)
   const totalShare = venueShare + orgShare
   const finalDates = editDateChanged.value
     ? formatEventDates(editStartDate.value, editEndDate.value)
@@ -1036,9 +1075,16 @@ async function saveEditTenant() {
     return
   }
 
-  savingEditTenant.value = true
   const venueShare = Number(editingTenant.value.venue_share_percent ?? 10)
   const orgShare = Number(editingTenant.value.organizer_share_percent ?? 0)
+  const shareError = validateSharePercentages(venueShare, orgShare)
+  if (shareError) {
+    editTenantError.value = shareError
+    showToast('error', shareError)
+    return
+  }
+
+  savingEditTenant.value = true
   const totalShare = venueShare + orgShare
 
   const { data, error } = await supabase
@@ -1228,7 +1274,7 @@ async function fetchMasterTenants() {
   loadingMasterTenants.value = true
   const [masterRes, tenantsRes] = await Promise.all([
     supabase.from('master_tenants').select('*').order('name', { ascending: true }),
-    supabase.from('tenants').select('id, name, master_tenant_id, event_id, created_at, events(id, name)').order('created_at', { ascending: false }),
+    supabase.from('tenants').select('id, name, booth_number, master_tenant_id, event_id, created_at, events(id, name)').order('created_at', { ascending: false }),
   ])
   loadingMasterTenants.value = false
 

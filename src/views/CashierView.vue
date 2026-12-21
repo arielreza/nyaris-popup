@@ -212,7 +212,7 @@
                 <button
                   v-if="cart.length > 0"
                   type="button"
-                  @click="cart = []"
+                  @click="clearCart"
                   class="text-xs text-light-error hover:underline font-label cursor-pointer"
                 >
                   Kosongkan
@@ -229,7 +229,7 @@
                   <div class="flex-1 min-w-0">
                     <div class="flex items-center gap-1.5 mb-0.5">
                       <span class="font-mono text-[10px] px-1.5 py-0.5 rounded-sm bg-light-primary text-light-on-primary tabular-nums">
-                        #{{ tenants.find(t => t.id === item.tenantId)?.booth_number || '?' }}
+                        #{{ item.boothNumber || tenants.find(t => t.id === item.tenantId)?.booth_number || '?' }}
                       </span>
                     </div>
                     <p class="font-semibold text-light-on-surface text-sm truncate">{{ item.tenantName }}</p>
@@ -1049,18 +1049,20 @@ watch(selectedEventId, () => {
 
 const CART_STORAGE_KEY = 'popuppos_cashier_cart'
 const CART_EVENT_KEY = 'popuppos_cashier_cart_event_id'
+const CART_TX_ID_KEY = 'popuppos_cashier_pending_tx_id'
 
 function loadSavedCart() {
   try {
     const savedEventId = sessionStorage.getItem(CART_EVENT_KEY)
     const savedCart = sessionStorage.getItem(CART_STORAGE_KEY)
+    const savedTxId = sessionStorage.getItem(CART_TX_ID_KEY) || ''
     if (savedCart && savedEventId) {
-      return { eventId: savedEventId, items: JSON.parse(savedCart) }
+      return { eventId: savedEventId, items: JSON.parse(savedCart), pendingTxId: savedTxId }
     }
   } catch (e) {
     console.warn('Failed to parse saved cart:', e)
   }
-  return { eventId: '', items: [] }
+  return { eventId: '', items: [], pendingTxId: '' }
 }
 
 function saveCartToStorage() {
@@ -1068,9 +1070,15 @@ function saveCartToStorage() {
     if (cart.value && cart.value.length > 0 && selectedEventId.value) {
       sessionStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart.value))
       sessionStorage.setItem(CART_EVENT_KEY, selectedEventId.value)
+      if (pendingClientTxId.value) {
+        sessionStorage.setItem(CART_TX_ID_KEY, pendingClientTxId.value)
+      } else {
+        sessionStorage.removeItem(CART_TX_ID_KEY)
+      }
     } else {
       sessionStorage.removeItem(CART_STORAGE_KEY)
       sessionStorage.removeItem(CART_EVENT_KEY)
+      sessionStorage.removeItem(CART_TX_ID_KEY)
     }
   } catch (e) {
     console.warn('Failed to save cart to storage:', e)
@@ -1079,7 +1087,33 @@ function saveCartToStorage() {
 
 const initialSaved = loadSavedCart()
 const cart = ref(initialSaved.items || [])
+const pendingClientTxId = ref(initialSaved.pendingTxId || '')
 let currentEventScope = initialSaved.eventId || ''
+
+function resetPendingTxId() {
+  pendingClientTxId.value = ''
+  try {
+    sessionStorage.removeItem(CART_TX_ID_KEY)
+  } catch (e) {
+    console.warn('Failed to clear pending tx id:', e)
+  }
+}
+
+function getOrCreatePendingTxId() {
+  if (!pendingClientTxId.value) {
+    pendingClientTxId.value = getClientTxId()
+    saveCartToStorage()
+  }
+  return pendingClientTxId.value
+}
+
+function clearCart() {
+  cart.value = []
+  resetPendingTxId()
+  cashTendered.value = null
+  cashTenderedDisplay.value = ''
+  saveCartToStorage()
+}
 
 watch(cart, () => {
   saveCartToStorage()
@@ -1195,10 +1229,13 @@ function addToCart() {
   const venueShare = Number(tenant.venue_share_percent ?? 10)
   const orgShare = Number(tenant.organizer_share_percent ?? 0)
   const totalShare = venueShare + orgShare
+  // Cart payload changed -> reset any previous retry idempotency key
+  resetPendingTxId()
   cart.value.push({
     tenantId: tenant.id,
     tenantName: tenant.name,
-    sharePercent: totalShare || tenant.share_percent || 10,
+    boothNumber: tenant.booth_number || '',
+    sharePercent: totalShare,
     venueSharePercent: venueShare,
     organizerSharePercent: orgShare,
     grossAmount: amount,
@@ -1208,6 +1245,7 @@ function addToCart() {
 }
 
 function removeFromCart(index) {
+  resetPendingTxId()
   cart.value.splice(index, 1)
 }
 
@@ -1512,12 +1550,12 @@ async function onEventChange() {
     setGlobalEventId(selectedEventId.value)
   }
   if (currentEventScope && currentEventScope !== selectedEventId.value) {
-    cart.value = []
-    saveCartToStorage()
+    clearCart()
   } else {
     const saved = loadSavedCart()
     if (saved.eventId === selectedEventId.value && saved.items.length > 0 && cart.value.length === 0) {
       cart.value = saved.items
+      pendingClientTxId.value = saved.pendingTxId || ''
     }
   }
   currentEventScope = selectedEventId.value
@@ -1616,89 +1654,50 @@ async function processPayment() {
       recordedChange = recordedCashTendered - cartTotal.value
     }
 
-    // Generate unique client idempotency key for this checkout attempt
-    const clientTxId = getClientTxId()
+    // Reuse cart-level client idempotency key across retries until checkout succeeds or cart changes
+    const clientTxId = getOrCreatePendingTxId()
 
-    // 1. Insert transaction with automatic sequential receipt code and client idempotency key
-    let txData = null
-    const { data: insertedTx, error: txError } = await supabase
-      .from('transactions')
-      .insert({
-        event_id: selectedEventId.value,
-        receipt_code: 'AUTO',
-        client_tx_id: clientTxId,
-        payment_method: paymentMethod.value,
-        total_amount: cartTotal.value,
-        cash_tendered: recordedCashTendered,
-        change_amount: recordedChange,
-        status: 'COMPLETED'
-      })
-      .select('id, receipt_code, created_at')
-      .single()
+    // Prepare payload for atomic checkout RPC
+    const rpcItems = cart.value.map(item => ({
+      tenant_id: item.tenantId,
+      item_note: item.itemNote || null,
+      gross_amount: item.grossAmount
+    }))
 
-    if (txError) {
-      // Duplicate Recovery: if client_tx_id unique constraint was violated (code 23505)
-      // during a retry or slow network recovery, retrieve the already-created transaction
-      if (txError.code === '23505') {
-        const { data: existingTx, error: fetchErr } = await supabase
-          .from('transactions')
-          .select('id, receipt_code, created_at')
-          .eq('client_tx_id', clientTxId)
-          .single()
-        if (fetchErr || !existingTx) throw txError
-        txData = existingTx
-      } else {
-        throw txError
-      }
-    } else {
-      txData = insertedTx
+    // Execute atomic transaction header + items insert via PostgreSQL RPC
+    const { data: txData, error: rpcError } = await supabase.rpc('create_pos_transaction', {
+      p_event_id: selectedEventId.value,
+      p_client_tx_id: clientTxId,
+      p_payment_method: paymentMethod.value,
+      p_cash_tendered: recordedCashTendered,
+      p_items: rpcItems
+    })
+
+    if (rpcError) throw rpcError
+    if (!txData || !txData.id) {
+      throw new Error('Server tidak mengembalikan data transaksi yang valid.')
     }
 
-    const transactionId = txData.id
-
-    // 2. Insert transaction items if not already inserted
-    const { data: existingItems } = await supabase
-      .from('transaction_items')
-      .select('id')
-      .eq('transaction_id', transactionId)
-      .limit(1)
-
-    if (!existingItems || existingItems.length === 0) {
-      const items = cart.value.map(item => ({
-        transaction_id: transactionId,
-        tenant_id: item.tenantId,
-        item_note: item.itemNote || null,
-        gross_amount: item.grossAmount,
-        share_percent: item.sharePercent,
-        venue_share_percent: item.venueSharePercent ?? 0,
-        organizer_share_percent: item.organizerSharePercent ?? 0
-      }))
-
-      const { error: itemsError } = await supabase
-        .from('transaction_items')
-        .insert(items)
-      if (itemsError) throw itemsError
-    }
-
-    // 3. Prepare receipt data before clearing cart
+    // Prepare receipt data before clearing cart (enrich boothNumber fallback from loaded tenants)
     const activeEv = events.value.find(e => e.id === selectedEventId.value)
-    const completedItems = [...cart.value]
+    const completedItems = cart.value.map(item => ({
+      ...item,
+      boothNumber: item.boothNumber || tenants.value.find(t => t.id === item.tenantId)?.booth_number || ''
+    }))
     const completedCode = txData.receipt_code || 'POS-0001'
     const completedTx = {
-      id: transactionId,
+      id: txData.id,
       receipt_code: completedCode,
       event_name: activeEv?.name || '',
       payment_method: paymentMethod.value,
-      total_amount: cartTotal.value,
-      cash_tendered: recordedCashTendered,
-      change_amount: recordedChange,
+      total_amount: Number(txData.total_amount ?? cartTotal.value),
+      cash_tendered: txData.cash_tendered ?? recordedCashTendered,
+      change_amount: txData.change_amount ?? recordedChange,
       created_at: txData.created_at || new Date().toISOString()
     }
 
-    // Clear cart + reset cash + keep auto indicator
-    cart.value = []
-    cashTendered.value = null
-    cashTenderedDisplay.value = ''
+    // Clear cart + idempotency key + cash inputs
+    clearCart()
     receiptCode.value = 'AUTO'
 
     // Open Digital Receipt Modal
