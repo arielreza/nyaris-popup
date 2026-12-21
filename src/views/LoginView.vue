@@ -15,7 +15,7 @@
       </div>
 
       <!-- Login Card -->
-      <div class="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-6 sm:p-8 shadow-xs space-y-5">
+      <div class="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-6 sm:p-8 shadow-sm space-y-5">
         <!-- Error Banner -->
         <div
           v-if="errorMessage"
@@ -77,7 +77,7 @@
           <button
             type="submit"
             :disabled="isSubmitting || !email.trim() || !password"
-            class="w-full py-2.5 rounded-md font-label font-bold text-sm bg-light-primary hover:bg-light-primary-container text-light-on-primary shadow-xs disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-150 flex items-center justify-center gap-2 active:scale-[0.98] cursor-pointer mt-2"
+            class="w-full py-2.5 rounded-md font-label font-bold text-sm bg-light-primary hover:bg-light-primary-container text-light-on-primary shadow-sm disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-150 flex items-center justify-center gap-2 active:scale-[0.98] cursor-pointer mt-2"
           >
             <Loader2 v-if="isSubmitting" class="w-4 h-4 animate-spin" />
             <LogIn v-else class="w-4 h-4" />

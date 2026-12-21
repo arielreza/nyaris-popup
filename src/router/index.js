@@ -1,32 +1,28 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import CashierView from '@/views/CashierView.vue'
-import AdminDashboardView from '@/views/AdminDashboardView.vue'
-import TenantPortalView from '@/views/TenantPortalView.vue'
-import LoginView from '@/views/LoginView.vue'
 import { supabase } from '@/lib/supabase.js'
 
 const routes = [
   {
     path: '/login',
     name: 'Login',
-    component: LoginView,
+    component: () => import('@/views/LoginView.vue'),
   },
   {
     path: '/',
     name: 'Cashier',
-    component: CashierView,
+    component: () => import('@/views/CashierView.vue'),
     meta: { requiresAuth: true },
   },
   {
     path: '/admin',
     name: 'AdminDashboard',
-    component: AdminDashboardView,
+    component: () => import('@/views/AdminDashboardView.vue'),
     meta: { requiresAuth: true },
   },
   {
     path: '/tenant/:token',
     name: 'TenantPortal',
-    component: TenantPortalView,
+    component: () => import('@/views/TenantPortalView.vue'),
   },
   {
     path: '/:pathMatch(.*)*',

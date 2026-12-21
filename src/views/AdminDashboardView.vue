@@ -2,20 +2,13 @@
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import {
-  ShieldCheck,
-  ShoppingCart,
   ChevronDown,
   ChevronUp,
   Plus,
   Loader2,
   Copy,
   Check,
-  Download,
-  RefreshCw,
-  TrendingUp,
-  Wallet,
   CreditCard,
-  Banknote,
   Lock,
   Delete,
   ArrowLeft,
@@ -23,15 +16,11 @@ import {
   Users,
   Search,
   X,
-  Filter,
-  Trash2,
   CalendarCheck,
   Building2,
   Store,
-  ExternalLink,
   AlertCircle,
   CheckCircle2,
-  FileText,
   MessageSquare,
   LogOut,
 } from 'lucide-vue-next'
@@ -41,7 +30,6 @@ import { useEvents } from '@/lib/useEvents.js'
 import { formatRupiah } from '@/lib/currency.js'
 import { getLocalDateString } from '@/lib/date.js'
 import DateRangePicker from '@/components/DateRangePicker.vue'
-import { generateEventSettlementPdf, generateTenantSettlementPdf } from '@/lib/exportSettlementPdf.js'
 
 const router = useRouter()
 const route = useRoute()
@@ -51,7 +39,6 @@ const {
   fetchEvents: fetchGlobalEvents,
   selectedEventId: globalEventId,
   selectEventId: setGlobalEventId,
-  syncEvents
 } = useEvents()
 
 async function handleLogout() {
@@ -143,6 +130,10 @@ function lockAdmin() {
   isUnlocked.value = false
   enteredPin.value = ''
   pinError.value = ''
+  if (realtimeDebounceTimer) {
+    clearTimeout(realtimeDebounceTimer)
+    realtimeDebounceTimer = null
+  }
   if (realtimeChannel) {
     supabase.removeChannel(realtimeChannel)
     realtimeChannel = null
@@ -225,16 +216,15 @@ const tenants = ref([])
 const transactionItems = ref([]) // items with joined transaction info
 const transactions = ref([]) // transactions for active event
 
-const loadingEvents = ref(false)
 const loadingTenants = ref(false)
 const loadingItems = ref(false)
 
 const showCreateEventForm = ref(false)
-const showAddTenantForm = ref(false)
 
 const copiedId = ref(null) // track which tenant link was just copied
 const copiedInviteId = ref(null) // track which tenant invite was just copied
 let realtimeChannel = null
+let realtimeDebounceTimer = null
 
 // ─── Create Event Form ────────────────────────────────────────────────────────
 
@@ -277,18 +267,6 @@ function formatEventDates(startStr, endStr) {
   return `${sD} ${ID_MONTHS[sM - 1]} ${sY} – ${eD} ${ID_MONTHS[eM - 1]} ${eY}`
 }
 
-function onStartDateChange() {
-  if (!eventEndDate.value || eventEndDate.value < eventStartDate.value) {
-    eventEndDate.value = eventStartDate.value
-  }
-}
-
-const eventDatesPreview = computed(() => {
-  return formatEventDates(eventStartDate.value, eventEndDate.value)
-})
-
-// ─── Add Tenant Form ──────────────────────────────────────────────────────────
-
 const PRESET_CATEGORIES = [
   'Fashion & Apparel',
   'Food & Beverage',
@@ -299,27 +277,6 @@ const PRESET_CATEGORIES = [
   'Thrift & Vintage',
   'Other (Custom)'
 ]
-
-const selectedCategory = ref('Food & Beverage')
-const customCategory = ref('')
-
-const newTenant = ref({
-  name: '',
-  booth_number: '',
-  venue_share_percent: 10,
-  organizer_share_percent: 0,
-  bank_info: '',
-})
-
-const newTenantTotalCut = computed(() => {
-  return Number(newTenant.value.venue_share_percent || 0) + Number(newTenant.value.organizer_share_percent || 0)
-})
-const newTenantTakeHome = computed(() => {
-  return Math.max(0, 100 - newTenantTotalCut.value)
-})
-
-const addingTenant = ref(false)
-const addTenantError = ref('')
 
 // ─── Computed helpers ─────────────────────────────────────────────────────────
 
@@ -362,16 +319,6 @@ const totalOrganizerCut = computed(() =>
 )
 const totalTenantNet = computed(() =>
   validItems.value.reduce((s, i) => s + Number(i.tenant_net || 0), 0)
-)
-const totalQris = computed(() =>
-  validItems.value
-    .filter((i) => i.transactions?.payment_method === 'QRIS')
-    .reduce((s, i) => s + Number(i.gross_amount || 0), 0)
-)
-const totalCash = computed(() =>
-  validItems.value
-    .filter((i) => i.transactions?.payment_method === 'CASH')
-    .reduce((s, i) => s + Number(i.gross_amount || 0), 0)
 )
 
 // Non-void transactions for active event
@@ -444,7 +391,6 @@ const settlementRows = computed(() => {
 let eventLoadSeq = 0
 
 async function fetchEvents() {
-  loadingEvents.value = true
   try {
     const data = await fetchGlobalEvents()
     events.value = data
@@ -452,8 +398,6 @@ async function fetchEvents() {
   } catch (err) {
     console.error('fetchEvents error:', err)
     showToast('error', 'Gagal memuat daftar event: ' + (err?.message || 'Periksa koneksi Anda'))
-  } finally {
-    loadingEvents.value = false
   }
 }
 
@@ -523,9 +467,23 @@ async function fetchTransactionItems(eventId, reqSeq = eventLoadSeq) {
   }
 }
 
-// ─── Realtime ─────────────────────────────────────────────────────────────────
+// ─── Realtime (Debounced 300ms) ───────────────────────────────────────────────
+
+function scheduleTransactionItemsRefresh(eventId) {
+  if (realtimeDebounceTimer) clearTimeout(realtimeDebounceTimer)
+  realtimeDebounceTimer = setTimeout(() => {
+    realtimeDebounceTimer = null
+    if (selectedEventId.value === eventId) {
+      fetchTransactionItems(eventId, eventLoadSeq)
+    }
+  }, 300)
+}
 
 function subscribeRealtime(eventId) {
+  if (realtimeDebounceTimer) {
+    clearTimeout(realtimeDebounceTimer)
+    realtimeDebounceTimer = null
+  }
   if (realtimeChannel) {
     try {
       supabase.removeChannel(realtimeChannel)
@@ -542,12 +500,12 @@ function subscribeRealtime(eventId) {
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'transaction_items' },
-      () => { fetchTransactionItems(eventId, eventLoadSeq) }
+      () => { scheduleTransactionItemsRefresh(eventId) }
     )
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'transactions', filter: `event_id=eq.${eventId}` },
-      () => { fetchTransactionItems(eventId, eventLoadSeq) }
+      () => { scheduleTransactionItemsRefresh(eventId) }
     )
     .subscribe((status, err) => {
       if (err) console.warn('[Admin Realtime] Subscription status:', status, err)
@@ -564,13 +522,8 @@ watch(selectedEventId, (id) => {
   fetchTenants(id, reqSeq)
   fetchTransactionItems(id, reqSeq)
   subscribeRealtime(id)
-  showAddTenantForm.value = false
   showEditEventForm.value = false
   closeEditTenantModal()
-  if (selectedEvent.value) {
-    newTenant.value.venue_share_percent = Number(selectedEvent.value.venue_share_percent ?? 10)
-    newTenant.value.organizer_share_percent = Number(selectedEvent.value.organizer_share_percent ?? 0)
-  }
 })
 
 // ─── Lifecycle ────────────────────────────────────────────────────────────────
@@ -591,6 +544,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  if (realtimeDebounceTimer) clearTimeout(realtimeDebounceTimer)
   if (realtimeChannel) supabase.removeChannel(realtimeChannel)
   if (masterRealtimeChannel) supabase.removeChannel(masterRealtimeChannel)
   window.removeEventListener('keydown', handleKeydown)
@@ -649,138 +603,6 @@ async function createEvent() {
   eventEndDate.value = today
   showCreateEventForm.value = false
   showToast('success', `Event "${data.name}" berhasil dibuat dan diaktifkan.`)
-}
-
-// ─── Add Tenant ───────────────────────────────────────────────────────────────
-
-async function addTenant() {
-  addTenantError.value = ''
-  const trimmedName = newTenant.value.name.trim()
-  if (!trimmedName) {
-    addTenantError.value = 'Tenant name is required.'
-    return
-  }
-
-  // 1. Validasi Brand duplikat di event ini
-  const isDuplicateBrand = tenants.value.some(
-    (t) => (t.name || '').trim().toLowerCase() === trimmedName.toLowerCase()
-  )
-  if (isDuplicateBrand) {
-    const errorMsg = `Brand "${trimmedName}" sudah terdaftar di lineup event ini.`
-    addTenantError.value = errorMsg
-    showToast('error', errorMsg)
-    return
-  }
-
-  // 2. Validasi Nomor/Kode Booth duplikat di event ini (jika diisi)
-  const trimmedBooth = (newTenant.value.booth_number || '').trim()
-  if (trimmedBooth) {
-    const isDuplicateBooth = tenants.value.some(
-      (t) => (t.booth_number || '').trim().toLowerCase() === trimmedBooth.toLowerCase()
-    )
-    if (isDuplicateBooth) {
-      const errorMsg = `Nomor/Kode Booth "${trimmedBooth}" sudah digunakan oleh booth lain di event ini.`
-      addTenantError.value = errorMsg
-      showToast('error', errorMsg)
-      return
-    }
-  }
-
-  const finalCategory = selectedCategory.value === 'Other (Custom)'
-    ? customCategory.value.trim()
-    : selectedCategory.value
-
-  if (!finalCategory) {
-    addTenantError.value = 'Category is required.'
-    return
-  }
-
-  const venueShare = Number(newTenant.value.venue_share_percent ?? 10)
-  const orgShare = Number(newTenant.value.organizer_share_percent ?? 0)
-  const shareError = validateSharePercentages(venueShare, orgShare)
-  if (shareError) {
-    addTenantError.value = shareError
-    showToast('error', shareError)
-    return
-  }
-
-  addingTenant.value = true
-  const totalShare = venueShare + orgShare
-
-  // Auto-sync or link to master_tenants directory
-  let masterTenantId = null
-  try {
-    const { data: existingMaster } = await supabase
-      .from('master_tenants')
-      .select('id, category, bank_info')
-      .ilike('name', newTenant.value.name.trim())
-      .maybeSingle()
-
-    if (existingMaster) {
-      masterTenantId = existingMaster.id
-      const updates = {}
-      if (!existingMaster.bank_info && newTenant.value.bank_info.trim()) {
-        updates.bank_info = newTenant.value.bank_info.trim()
-      }
-      if (!existingMaster.category && finalCategory) {
-        updates.category = finalCategory
-      }
-      if (Object.keys(updates).length > 0) {
-        await supabase.from('master_tenants').update(updates).eq('id', existingMaster.id)
-      }
-    } else {
-      const { data: createdMaster } = await supabase
-        .from('master_tenants')
-        .insert({
-          name: newTenant.value.name.trim(),
-          category: finalCategory,
-          bank_info: newTenant.value.bank_info.trim(),
-          contact_info: '',
-        })
-        .select('id')
-        .single()
-      if (createdMaster) {
-        masterTenantId = createdMaster.id
-      }
-    }
-    await fetchMasterTenants()
-  } catch (err) {
-    console.warn('Could not sync to master_tenants:', err)
-  }
-
-  const { data, error } = await supabase
-    .from('tenants')
-    .insert([
-      {
-        name: newTenant.value.name.trim(),
-        category: finalCategory,
-        booth_number: newTenant.value.booth_number.trim(),
-        share_percent: totalShare,
-        venue_share_percent: venueShare,
-        organizer_share_percent: orgShare,
-        bank_info: newTenant.value.bank_info.trim(),
-        event_id: selectedEventId.value,
-        master_tenant_id: masterTenantId,
-      }
-    ])
-    .select()
-    .single()
-  addingTenant.value = false
-  if (error) {
-    addTenantError.value = error.message
-    return
-  }
-  tenants.value.push(data)
-  newTenant.value = {
-    name: '',
-    booth_number: '',
-    venue_share_percent: selectedEvent.value?.venue_share_percent ?? 10,
-    organizer_share_percent: selectedEvent.value?.organizer_share_percent ?? 0,
-    bank_info: '',
-  }
-  selectedCategory.value = 'Food & Beverage'
-  customCategory.value = ''
-  showAddTenantForm.value = false
 }
 
 // ─── Copy Portal Link & WhatsApp Invite ───────────────────────────────────────
@@ -1825,12 +1647,30 @@ const assignLineupSearch = ref('')
 const assignLineupCategory = ref('ALL')
 
 const activeEventTenantNames = computed(() => {
-  return new Set(tenants.value.map((t) => t.name.toLowerCase().trim()))
+  return new Set(tenants.value.map((t) => (t.name || '').toLowerCase().trim()))
 })
 
 const activeEventMasterIds = computed(() => {
   return new Set(tenants.value.map((t) => t.master_tenant_id).filter(Boolean))
 })
+
+// O(1) lookup map for Master Brand Directory registration status in active event
+const activeEventRegistrationMap = computed(() => {
+  const byMasterId = new Map()
+  const byName = new Map()
+  for (const t of tenants.value) {
+    if (t.master_tenant_id) byMasterId.set(t.master_tenant_id, t)
+    const normName = (t.name || '').toLowerCase().trim()
+    if (normName) byName.set(normName, t)
+  }
+  return { byMasterId, byName }
+})
+
+function getMasterRegistration(m) {
+  if (!m) return null
+  const { byMasterId, byName } = activeEventRegistrationMap.value
+  return byMasterId.get(m.id) || byName.get((m.name || '').toLowerCase().trim()) || null
+}
 
 const filteredLineupMasterTenants = computed(() => {
   let list = masterTenants.value
@@ -1977,34 +1817,44 @@ async function confirmAssignMastersToLineup() {
   }
 }
 
-// ─── PDF Settlement Export ───────────────────────────────────────────────────
+// ─── PDF Settlement Export (Dynamic Import for Code Splitting) ───────────────
 
-function exportAllPdf() {
+async function exportAllPdf() {
   if (!selectedEvent.value) return
-  generateEventSettlementPdf({
-    event: selectedEvent.value,
-    summary: {
-      totalGross: totalGross.value,
-      totalVenueCut: totalVenueCut.value,
-      totalOrganizerCut: totalOrganizerCut.value,
-      totalTenantNet: totalTenantNet.value,
-      totalQris: paymentBreakdown.value.qrisTotal,
-      totalCash: paymentBreakdown.value.cashTotal,
-    },
-    paymentBreakdown: paymentBreakdown.value,
-    tenantRows: settlementRows.value,
-  })
-  showToast('success', 'Laporan Settlement Event PDF berhasil diunduh.')
+  try {
+    const { generateEventSettlementPdf } = await import('@/lib/exportSettlementPdf.js')
+    generateEventSettlementPdf({
+      event: selectedEvent.value,
+      summary: {
+        totalGross: totalGross.value,
+        totalVenueCut: totalVenueCut.value,
+        totalOrganizerCut: totalOrganizerCut.value,
+        totalTenantNet: totalTenantNet.value,
+        totalQris: paymentBreakdown.value.qrisTotal,
+        totalCash: paymentBreakdown.value.cashTotal,
+      },
+      paymentBreakdown: paymentBreakdown.value,
+      tenantRows: settlementRows.value,
+    })
+    showToast('success', 'Laporan Settlement Event PDF berhasil diunduh.')
+  } catch (err) {
+    showToast('error', 'Gagal membuat PDF: ' + (err?.message || 'Terjadi kesalahan'))
+  }
 }
 
-function exportTenantPdf(row) {
+async function exportTenantPdf(row) {
   if (!selectedEvent.value) return
-  generateTenantSettlementPdf({
-    event: selectedEvent.value,
-    tenantRow: row,
-    tenantItems: row.items || [],
-  })
-  showToast('success', `Slip Settlement PDF untuk "${row.name}" berhasil diunduh.`)
+  try {
+    const { generateTenantSettlementPdf } = await import('@/lib/exportSettlementPdf.js')
+    generateTenantSettlementPdf({
+      event: selectedEvent.value,
+      tenantRow: row,
+      tenantItems: row.items || [],
+    })
+    showToast('success', `Slip Settlement PDF untuk "${row.name}" berhasil diunduh.`)
+  } catch (err) {
+    showToast('error', 'Gagal membuat slip PDF: ' + (err?.message || 'Terjadi kesalahan'))
+  }
 }
 
 // ─── WhatsApp Settlement Message ─────────────────────────────────────────────
@@ -2064,7 +1914,7 @@ async function copyTenantWaSummary(row) {
     <div class="w-full max-w-sm flex flex-col items-center text-center">
       <!-- Shield / Lock Badge -->
       <div
-        class="w-16 h-16 rounded-3xl bg-light-secondary-container border border-light-outline-variant flex items-center justify-center mb-5 text-light-primary shadow-xs"
+        class="w-16 h-16 rounded-3xl bg-light-secondary-container border border-light-outline-variant flex items-center justify-center mb-5 text-light-primary shadow-sm"
       >
         <Lock class="w-7 h-7" />
       </div>
@@ -2090,13 +1940,13 @@ async function copyTenantWaSummary(row) {
           :class="[
             'w-11 h-12 rounded-xl border flex items-center justify-center transition-all duration-150',
             enteredPin.length >= i
-              ? 'bg-light-primary/10 border-light-primary shadow-xs scale-105'
+              ? 'bg-light-primary/10 border-light-primary shadow-sm scale-105'
               : 'bg-light-surface-container-lowest border-light-outline-variant',
           ]"
         >
           <span
             v-if="enteredPin.length >= i"
-            class="w-3 h-3 rounded-full bg-light-primary shadow-xs"
+            class="w-3 h-3 rounded-full bg-light-primary shadow-sm"
           />
         </div>
       </div>
@@ -2122,7 +1972,7 @@ async function copyTenantWaSummary(row) {
           :key="n"
           type="button"
           @click="appendDigit(String(n))"
-          class="h-14 rounded-2xl bg-light-surface-container-lowest hover:bg-light-surface-container active:scale-95 border border-light-outline-variant font-headline text-xl font-bold text-light-on-surface flex items-center justify-center transition-all duration-100 shadow-xs cursor-pointer touch-manipulation select-none"
+          class="h-14 rounded-2xl bg-light-surface-container-lowest hover:bg-light-surface-container active:scale-95 border border-light-outline-variant font-headline text-xl font-bold text-light-on-surface flex items-center justify-center transition-all duration-100 shadow-sm cursor-pointer touch-manipulation select-none"
         >
           {{ n }}
         </button>
@@ -2140,7 +1990,7 @@ async function copyTenantWaSummary(row) {
         <button
           type="button"
           @click="appendDigit('0')"
-          class="h-14 rounded-2xl bg-light-surface-container-lowest hover:bg-light-surface-container active:scale-95 border border-light-outline-variant font-headline text-xl font-bold text-light-on-surface flex items-center justify-center transition-all duration-100 shadow-xs cursor-pointer touch-manipulation select-none"
+          class="h-14 rounded-2xl bg-light-surface-container-lowest hover:bg-light-surface-container active:scale-95 border border-light-outline-variant font-headline text-xl font-bold text-light-on-surface flex items-center justify-center transition-all duration-100 shadow-sm cursor-pointer touch-manipulation select-none"
         >
           0
         </button>
@@ -2360,7 +2210,7 @@ async function copyTenantWaSummary(row) {
             </article>
 
             <!-- KPI 2: Hak Bersih Tenant -->
-            <article class="h-full p-gutter-lg rounded-md bg-light-surface-container-lowest border border-light-outline-variant border-t-4 border-t-light-primary flex flex-col justify-between gap-gutter-sm shadow-xs">
+            <article class="h-full p-gutter-lg rounded-md bg-light-surface-container-lowest border border-light-outline-variant border-t-4 border-t-light-primary flex flex-col justify-between gap-gutter-sm shadow-sm">
               <div class="flex items-center justify-between gap-gutter-xs">
                 <span class="font-label text-label-md text-light-on-surface-variant font-semibold">Hak Bersih Tenant</span>
                 <div class="w-8 h-8 rounded-full bg-light-secondary-container flex items-center justify-center shrink-0">
@@ -2376,7 +2226,7 @@ async function copyTenantWaSummary(row) {
             </article>
 
             <!-- KPI 3: Bagian Venue -->
-            <article class="h-full p-gutter-lg rounded-md bg-light-surface-container-lowest border border-light-outline-variant border-t-4 border-t-qris flex flex-col justify-between gap-gutter-sm shadow-xs">
+            <article class="h-full p-gutter-lg rounded-md bg-light-surface-container-lowest border border-light-outline-variant border-t-4 border-t-qris flex flex-col justify-between gap-gutter-sm shadow-sm">
               <div class="flex items-center justify-between gap-gutter-xs">
                 <span class="font-label text-label-md text-light-on-surface-variant font-semibold">Bagian Venue</span>
                 <div class="w-8 h-8 rounded-full bg-qris-container flex items-center justify-center shrink-0">
@@ -2392,16 +2242,16 @@ async function copyTenantWaSummary(row) {
             </article>
 
             <!-- KPI 4: Bagian Organizer -->
-            <article class="h-full p-gutter-lg rounded-md bg-light-surface-container-lowest border border-light-outline-variant border-t-4 border-t-warning flex flex-col justify-between gap-gutter-sm shadow-xs">
+            <article class="h-full p-gutter-lg rounded-md bg-light-surface-container-lowest border border-light-outline-variant border-t-4 border-t-warning flex flex-col justify-between gap-gutter-sm shadow-sm">
               <div class="flex items-center justify-between gap-gutter-xs">
                 <span class="font-label text-label-md text-light-on-surface-variant font-semibold">Bagian Organizer</span>
                 <div class="w-8 h-8 rounded-full bg-amber-100 flex items-center justify-center shrink-0">
-                  <span class="material-symbols-outlined text-[18px] text-warning" aria-hidden="true">groups</span>
+                  <span class="material-symbols-outlined text-[18px] text-warning-dark" aria-hidden="true">groups</span>
                 </div>
               </div>
               <div>
-                <p class="font-headline text-headline-lg font-bold text-warning font-mono tabular-nums">{{ formatRupiah(totalOrganizerCut) }}</p>
-                <p class="font-label text-label-sm text-warning font-semibold mt-gutter-xs tabular-nums">
+                <p class="font-headline text-headline-lg font-bold text-warning-dark font-mono tabular-nums">{{ formatRupiah(totalOrganizerCut) }}</p>
+                <p class="font-label text-label-sm text-warning-dark font-semibold mt-gutter-xs tabular-nums">
                   {{ totalGross > 0 ? Math.round((totalOrganizerCut / totalGross) * 100) : 0 }}%
                 </p>
               </div>
@@ -2505,7 +2355,7 @@ async function copyTenantWaSummary(row) {
                       <th scope="col" class="py-gutter-md px-gutter-md font-label text-label-sm text-light-on-surface-variant uppercase">Brand &amp; Kategori</th>
                       <th scope="col" class="py-gutter-md px-gutter-md font-label text-label-sm text-light-on-surface-variant uppercase text-right">Omzet Kotor</th>
                       <th scope="col" class="py-gutter-md px-gutter-md font-label text-label-sm text-qris uppercase text-right font-bold">Potongan Venue</th>
-                      <th scope="col" class="py-gutter-md px-gutter-md font-label text-label-sm text-warning uppercase text-right font-bold">Potongan Organizer</th>
+                      <th scope="col" class="py-gutter-md px-gutter-md font-label text-label-sm text-warning-dark uppercase text-right font-bold">Potongan Organizer</th>
                       <th scope="col" class="py-gutter-md px-gutter-md font-label text-label-sm text-light-primary uppercase text-right font-bold">Hak Bersih Tenant</th>
                       <th scope="col" class="py-gutter-md px-gutter-md font-label text-label-sm text-light-on-surface-variant uppercase text-center">Status Transfer</th>
                       <th scope="col" class="py-gutter-md px-gutter-md font-label text-label-sm text-light-on-surface-variant uppercase text-right">Aksi</th>
@@ -2541,7 +2391,7 @@ async function copyTenantWaSummary(row) {
                       </td>
                       <td class="py-gutter-md px-gutter-md text-right font-mono text-mono-md text-light-on-surface tabular-nums font-semibold">{{ formatRupiah(row.gross) }}</td>
                       <td class="py-gutter-md px-gutter-md text-right font-mono text-mono-sm text-qris tabular-nums font-semibold">{{ formatRupiah(row.venueCut) }}</td>
-                      <td class="py-gutter-md px-gutter-md text-right font-mono text-mono-sm text-warning tabular-nums font-semibold">{{ formatRupiah(row.orgCut) }}</td>
+                      <td class="py-gutter-md px-gutter-md text-right font-mono text-mono-sm text-warning-dark tabular-nums font-semibold">{{ formatRupiah(row.orgCut) }}</td>
                       <td class="py-gutter-md px-gutter-md text-right font-mono text-mono-md text-light-primary tabular-nums font-bold">{{ formatRupiah(row.net) }}</td>
                       <td class="py-gutter-md px-gutter-md text-center">
                         <button
@@ -2589,7 +2439,7 @@ async function copyTenantWaSummary(row) {
                       <td colspan="2" class="py-gutter-md px-gutter-md font-label text-label-sm text-light-on-surface-variant uppercase tracking-wider">Total Keseluruhan</td>
                       <td class="py-gutter-md px-gutter-md text-right font-mono text-mono-md text-light-on-surface tabular-nums font-bold">{{ formatRupiah(totalGross) }}</td>
                       <td class="py-gutter-md px-gutter-md text-right font-mono text-mono-sm text-qris tabular-nums font-bold">{{ formatRupiah(totalVenueCut) }}</td>
-                      <td class="py-gutter-md px-gutter-md text-right font-mono text-mono-sm text-warning tabular-nums font-bold">{{ formatRupiah(totalOrganizerCut) }}</td>
+                      <td class="py-gutter-md px-gutter-md text-right font-mono text-mono-sm text-warning-dark tabular-nums font-bold">{{ formatRupiah(totalOrganizerCut) }}</td>
                       <td class="py-gutter-md px-gutter-md text-right font-mono text-mono-md text-light-primary tabular-nums font-bold">{{ formatRupiah(totalTenantNet) }}</td>
                       <td colspan="2"></td>
                     </tr>
@@ -2638,8 +2488,8 @@ async function copyTenantWaSummary(row) {
                       <span class="font-mono text-mono-md text-qris tabular-nums font-semibold">{{ formatRupiah(row.venueCut) }}</span>
                     </div>
                     <div>
-                      <span class="font-label text-label-sm text-warning font-semibold block">Potongan Organizer</span>
-                      <span class="font-mono text-mono-md text-warning tabular-nums font-semibold">{{ formatRupiah(row.orgCut) }}</span>
+                      <span class="font-label text-label-sm text-warning-dark font-semibold block">Potongan Organizer</span>
+                      <span class="font-mono text-mono-md text-warning-dark tabular-nums font-semibold">{{ formatRupiah(row.orgCut) }}</span>
                     </div>
                     <div>
                       <span class="font-label text-label-sm text-light-primary font-semibold block">Hak Bersih Tenant</span>
@@ -2700,15 +2550,15 @@ async function copyTenantWaSummary(row) {
                   </div>
                   <div class="grid grid-cols-3 gap-2 text-xs pt-1">
                     <div>
-                      <span class="font-label text-[10px] text-qris font-semibold block">Venue Cut</span>
+                      <span class="font-label text-[10px] text-qris font-semibold block">Potongan Venue</span>
                       <span class="font-mono font-bold text-qris tabular-nums text-xs">{{ formatRupiah(totalVenueCut) }}</span>
                     </div>
                     <div>
-                      <span class="font-label text-[10px] text-warning font-semibold block">Org. Cut</span>
-                      <span class="font-mono font-bold text-warning tabular-nums text-xs">{{ formatRupiah(totalOrganizerCut) }}</span>
+                      <span class="font-label text-[10px] text-warning-dark font-semibold block">Potongan Organizer</span>
+                      <span class="font-mono font-bold text-warning-dark tabular-nums text-xs">{{ formatRupiah(totalOrganizerCut) }}</span>
                     </div>
                     <div>
-                      <span class="font-label text-[10px] text-light-primary font-bold block">Tenant Net</span>
+                      <span class="font-label text-[10px] text-light-primary font-bold block">Hak Tenant</span>
                       <span class="font-mono font-bold text-light-primary tabular-nums text-xs">{{ formatRupiah(totalTenantNet) }}</span>
                     </div>
                   </div>
@@ -2736,7 +2586,7 @@ async function copyTenantWaSummary(row) {
             class="inline-flex items-center gap-gutter-sm px-gutter-lg py-gutter-md rounded-md bg-light-primary text-light-on-primary hover:bg-light-primary-container transition-colors duration-state-change ease-state-change shrink-0 font-label text-label-md cursor-pointer"
           >
             <Plus class="w-4 h-4" />
-            <span>+ Buat Event Baru</span>
+            <span>Buat Event Baru</span>
             <ChevronUp v-if="showCreateEventForm" class="w-4 h-4" />
             <ChevronDown v-else class="w-4 h-4" />
           </button>
@@ -2826,7 +2676,7 @@ async function copyTenantWaSummary(row) {
         >
           <div v-if="showCreateEventForm" class="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-6 space-y-4">
             <div class="flex items-center justify-between">
-              <h3 class="font-headline text-headline-sm font-bold text-light-on-surface uppercase tracking-wider flex items-center gap-2">
+              <h3 class="font-headline text-title-md font-bold text-light-on-surface uppercase tracking-wider flex items-center gap-2">
                 <Plus class="w-4 h-4 text-light-primary" />
                 Buat Event Baru
               </h3>
@@ -2932,7 +2782,7 @@ async function copyTenantWaSummary(row) {
         >
           <div v-if="showEditEventForm" class="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-6 space-y-4">
             <div class="flex items-center justify-between">
-              <h3 class="font-headline text-headline-sm font-bold text-light-on-surface uppercase tracking-wider flex items-center gap-2">
+              <h3 class="font-headline text-title-md font-bold text-light-on-surface uppercase tracking-wider flex items-center gap-2">
                 <Pencil class="w-4 h-4 text-light-primary" />
                 Edit Pengaturan Event — {{ selectedEvent?.name }}
               </h3>
@@ -3097,7 +2947,7 @@ async function copyTenantWaSummary(row) {
                     v-if="selectedEvent"
                     type="button"
                     @click="openAssignLineupModal"
-                    class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-md bg-light-primary text-light-on-primary hover:bg-light-primary-container transition-colors duration-state-change ease-state-change shrink-0 font-label text-label-md cursor-pointer shadow-xs font-semibold"
+                    class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-md bg-light-primary text-light-on-primary hover:bg-light-primary-container transition-colors duration-state-change ease-state-change shrink-0 font-label text-label-md cursor-pointer shadow-sm font-semibold"
                   >
                     <span class="material-symbols-outlined text-[16px]" aria-hidden="true">person_add</span>
                     <span>+ Tugaskan Brand dari Database</span>
@@ -3163,7 +3013,7 @@ async function copyTenantWaSummary(row) {
                       <td class="py-gutter-md px-gutter-md">
                         <div class="flex flex-wrap items-center gap-gutter-xs">
                           <span class="font-mono text-mono-sm text-light-on-surface tabular-nums">
-                            Venue {{ tenant.venue_share_percent ?? 10 }}% / EO {{ tenant.organizer_share_percent ?? 0 }}% • <strong class="text-light-primary font-bold">Hak Tenant {{ 100 - (Number(tenant.venue_share_percent ?? 10) + Number(tenant.organizer_share_percent ?? 0)) }}%</strong>
+                            Venue {{ tenant.venue_share_percent ?? 10 }}% / Organizer {{ tenant.organizer_share_percent ?? 0 }}% • <strong class="text-light-primary font-bold">Hak Tenant {{ 100 - (Number(tenant.venue_share_percent ?? 10) + Number(tenant.organizer_share_percent ?? 0)) }}%</strong>
                           </span>
                           <span
                             v-if="Number(tenant.venue_share_percent) !== Number(selectedEvent?.venue_share_percent) || Number(tenant.organizer_share_percent) !== Number(selectedEvent?.organizer_share_percent)"
@@ -3266,7 +3116,7 @@ async function copyTenantWaSummary(row) {
                   <!-- Split Schema box -->
                   <div class="p-gutter-sm rounded-sm bg-light-surface-container-low">
                     <span class="font-mono text-mono-sm text-light-on-surface tabular-nums block">
-                      Venue {{ tenant.venue_share_percent ?? 10 }}% / EO {{ tenant.organizer_share_percent ?? 0 }}% • <strong class="text-light-primary font-bold">Hak Tenant {{ 100 - (Number(tenant.venue_share_percent ?? 10) + Number(tenant.organizer_share_percent ?? 0)) }}%</strong>
+                      Venue {{ tenant.venue_share_percent ?? 10 }}% / Organizer {{ tenant.organizer_share_percent ?? 0 }}% • <strong class="text-light-primary font-bold">Hak Tenant {{ 100 - (Number(tenant.venue_share_percent ?? 10) + Number(tenant.organizer_share_percent ?? 0)) }}%</strong>
                     </span>
                   </div>
 
@@ -3334,7 +3184,7 @@ async function copyTenantWaSummary(row) {
         <!-- ── Placeholder when no event is selected (in Tab 2) ────────── -->
         <div v-else class="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-12 text-center space-y-3">
           <Building2 class="w-10 h-10 text-light-on-surface-variant mx-auto" />
-          <p class="font-headline text-headline-sm font-bold text-light-on-surface">Pilih atau Buat Event Baru</p>
+          <p class="font-headline text-title-md font-bold text-light-on-surface">Pilih atau Buat Event Baru</p>
           <p class="font-body text-body-sm text-light-on-surface-variant">Gunakan tombol "+ Buat Event Baru" di atas untuk memulai lineup tenant event baru.</p>
         </div>
       </div>
@@ -3363,10 +3213,10 @@ async function copyTenantWaSummary(row) {
             <button
               @click="openAddMasterModal"
               type="button"
-              class="inline-flex items-center gap-gutter-sm px-gutter-lg py-gutter-md rounded-md bg-light-primary text-light-on-primary hover:bg-light-primary-container transition-colors duration-state-change ease-state-change shrink-0 font-label text-label-lg font-bold cursor-pointer shadow-xs"
+              class="inline-flex items-center gap-gutter-sm px-gutter-lg py-gutter-md rounded-md bg-light-primary text-light-on-primary hover:bg-light-primary-container transition-colors duration-state-change ease-state-change shrink-0 font-label text-label-lg font-bold cursor-pointer shadow-sm"
             >
               <Plus class="w-4 h-4 shrink-0" />
-              <span>+ Tambah Brand Baru</span>
+              <span>Tambah Brand Baru</span>
             </button>
           </div>
         </header>
@@ -3400,7 +3250,7 @@ async function copyTenantWaSummary(row) {
               :class="[
                 'px-gutter-md py-gutter-xs rounded-full font-label text-label-md transition-colors cursor-pointer flex items-center gap-1.5 shrink-0',
                 masterCategoryFilter === pill.key
-                  ? 'bg-light-primary text-light-on-primary font-bold shadow-xs'
+                  ? 'bg-light-primary text-light-on-primary font-bold shadow-sm'
                   : 'bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface-variant hover:bg-light-surface-container-low'
               ]"
             >
@@ -3426,7 +3276,7 @@ async function copyTenantWaSummary(row) {
 
         <div v-else-if="filteredMasterTenants.length === 0" class="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-12 text-center space-y-3">
           <Store class="w-10 h-10 text-light-on-surface-variant mx-auto opacity-40" />
-          <p class="font-headline text-headline-sm font-bold text-light-on-surface">Tidak ada brand master ditemukan</p>
+          <p class="font-headline text-title-md font-bold text-light-on-surface">Tidak ada brand master ditemukan</p>
           <p class="font-body text-body-sm text-light-on-surface-variant">Coba ubah kata kunci pencarian atau reset filter kategori.</p>
           <button
             v-if="masterSearchQuery || masterCategoryFilter !== 'ALL'"
@@ -3553,11 +3403,11 @@ async function copyTenantWaSummary(row) {
                     <!-- Status Event -->
                     <td class="px-gutter-sm py-gutter-md">
                       <span
-                        v-if="tenants.some((t) => t.master_tenant_id === m.id || t.name.toLowerCase().trim() === m.name.toLowerCase().trim())"
+                        v-if="getMasterRegistration(m)"
                         class="inline-flex items-center gap-1 px-gutter-sm py-gutter-xs rounded-full bg-light-secondary-container text-light-primary border border-light-primary font-label text-label-sm font-semibold"
                       >
                         <Check class="w-3.5 h-3.5" />
-                        <span>Terdaftar (Booth {{ tenants.find((t) => t.master_tenant_id === m.id || t.name.toLowerCase().trim() === m.name.toLowerCase().trim())?.booth_number || '—' }})</span>
+                        <span>Terdaftar (Booth {{ getMasterRegistration(m)?.booth_number || '—' }})</span>
                       </span>
                       <span
                         v-else-if="selectedEventId"
@@ -3569,7 +3419,7 @@ async function copyTenantWaSummary(row) {
                         v-else
                         class="font-body text-body-sm text-light-on-surface-variant italic"
                       >
-                        Pilih event di Tab 1/2
+                        Pilih event di sidebar / menu Event
                       </span>
                     </td>
 
@@ -3699,11 +3549,11 @@ async function copyTenantWaSummary(row) {
               <!-- Status Event -->
               <div class="flex items-center justify-between gap-gutter-sm">
                 <span
-                  v-if="tenants.some((t) => t.master_tenant_id === m.id || t.name.toLowerCase().trim() === m.name.toLowerCase().trim())"
+                  v-if="getMasterRegistration(m)"
                   class="inline-flex items-center gap-1 px-gutter-sm py-gutter-xs rounded-full bg-light-secondary-container text-light-primary border border-light-primary font-label text-label-sm font-semibold"
                 >
                   <Check class="w-3.5 h-3.5" />
-                  Booth {{ tenants.find((t) => t.master_tenant_id === m.id || t.name.toLowerCase().trim() === m.name.toLowerCase().trim())?.booth_number || '—' }}
+                  Booth {{ getMasterRegistration(m)?.booth_number || '—' }}
                 </span>
                 <span
                   v-else-if="selectedEventId"
@@ -3712,7 +3562,7 @@ async function copyTenantWaSummary(row) {
                   Belum di Lineup
                 </span>
                 <span v-else class="font-body text-body-sm text-light-on-surface-variant italic">
-                  Pilih event di Tab 1/2
+                  Pilih event di sidebar / menu Event
                 </span>
               </div>
 
@@ -4160,7 +4010,7 @@ async function copyTenantWaSummary(row) {
                 type="button"
                 class="px-4 py-2 rounded-md font-label text-label-md font-semibold text-light-on-surface-variant hover:bg-light-surface-container transition-colors cursor-pointer"
               >
-                Cancel
+                Batal
               </button>
               <button
                 @click="createMasterTenant"
@@ -4309,7 +4159,7 @@ async function copyTenantWaSummary(row) {
                 type="button"
                 class="px-4 py-2 rounded-md font-label text-label-md font-semibold text-light-on-surface-variant hover:bg-light-surface-container transition-colors cursor-pointer"
               >
-                Cancel
+                Batal
               </button>
               <button
                 @click="saveEditMasterTenant"
@@ -4365,7 +4215,7 @@ async function copyTenantWaSummary(row) {
                   <span class="text-light-on-surface-variant font-label">Default Split:</span>
                   <span class="font-mono tabular-nums text-mono-sm">
                     Venue <strong class="text-light-primary">{{ assignTargetEvent.venue_share_percent ?? 10 }}%</strong>
-                    • EO <strong class="text-amber-600">{{ assignTargetEvent.organizer_share_percent ?? 0 }}%</strong>
+                    • Organizer <strong class="text-warning-dark">{{ assignTargetEvent.organizer_share_percent ?? 0 }}%</strong>
                     • Tenant <strong class="text-light-primary">{{ Math.max(0, 100 - (Number(assignTargetEvent.venue_share_percent ?? 10) + Number(assignTargetEvent.organizer_share_percent ?? 0))) }}%</strong>
                   </span>
                 </div>
@@ -4401,7 +4251,7 @@ async function copyTenantWaSummary(row) {
                 type="button"
                 class="px-4 py-2 rounded-md font-label text-label-md font-semibold text-light-on-surface-variant hover:bg-light-surface-container transition-colors cursor-pointer"
               >
-                Cancel
+                Batal
               </button>
               <button
                 @click="confirmAssignMasterToActiveEvent"

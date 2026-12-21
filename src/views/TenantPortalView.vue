@@ -182,7 +182,7 @@ onUnmounted(() => {
     class="min-h-screen bg-light-surface flex items-center justify-center p-6 text-light-on-surface"
   >
     <div
-      class="bg-light-surface-container-lowest border border-light-outline-variant rounded-2xl p-8 max-w-sm w-full flex flex-col items-center gap-4 text-center shadow-xs"
+      class="bg-light-surface-container-lowest border border-light-outline-variant rounded-2xl p-8 max-w-sm w-full flex flex-col items-center gap-4 text-center shadow-sm"
     >
       <AlertCircle class="w-12 h-12 text-light-error" />
       <p class="text-light-on-surface font-display font-bold text-lg">Portal Tidak Ditemukan</p>
@@ -198,7 +198,7 @@ onUnmounted(() => {
     class="min-h-screen bg-light-surface flex items-center justify-center p-6 text-light-on-surface"
   >
     <div
-      class="bg-light-surface-container-lowest border border-light-outline-variant rounded-2xl p-8 max-w-sm w-full flex flex-col items-center gap-4 text-center shadow-xs"
+      class="bg-light-surface-container-lowest border border-light-outline-variant rounded-2xl p-8 max-w-sm w-full flex flex-col items-center gap-4 text-center shadow-sm"
     >
       <WifiOff class="w-12 h-12 text-warning-dark" />
       <p class="text-light-on-surface font-display font-bold text-lg">Koneksi Terputus</p>
@@ -247,7 +247,7 @@ onUnmounted(() => {
       </div>
 
       <!-- ── Header ──────────────────────────────────────────────────────── -->
-      <header class="bg-light-surface-container-lowest border border-light-outline-variant rounded-2xl p-6 space-y-3 shadow-xs">
+      <header class="bg-light-surface-container-lowest border border-light-outline-variant rounded-2xl p-6 space-y-3 shadow-sm">
         <!-- Brand row -->
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <span class="text-xs font-label font-bold tracking-widest text-light-primary uppercase">
@@ -316,7 +316,7 @@ onUnmounted(() => {
           </span>
           <span
             v-if="tenant.payout_status === 'SETTLED'"
-            class="inline-flex items-center gap-1 bg-light-primary text-light-on-primary text-xs font-label font-bold px-3 py-1 rounded-full shadow-xs"
+            class="inline-flex items-center gap-1 bg-light-primary text-light-on-primary text-xs font-label font-bold px-3 py-1 rounded-full shadow-sm"
           >
             <CheckCircle2 class="w-3.5 h-3.5" />
             Payout Lunas
@@ -328,7 +328,7 @@ onUnmounted(() => {
       <section aria-label="Ringkasan Penjualan" class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
 
         <!-- Gross Sales -->
-        <div class="bg-light-surface-container-lowest border border-light-outline-variant rounded-2xl p-5 space-y-1 shadow-xs">
+        <div class="bg-light-surface-container-lowest border border-light-outline-variant rounded-2xl p-5 space-y-1 shadow-sm">
           <div class="flex items-center gap-1.5 text-light-on-surface-variant text-xs font-label font-semibold mb-2">
             <TrendingUp class="w-4 h-4 text-light-primary" />
             Gross Sales (Omzet Kotor)
@@ -340,7 +340,7 @@ onUnmounted(() => {
         </div>
 
         <!-- Revenue Share Cuts -->
-        <div class="bg-light-surface-container-lowest border border-light-tertiary/30 rounded-2xl p-5 space-y-1 shadow-xs">
+        <div class="bg-light-surface-container-lowest border border-light-tertiary/30 rounded-2xl p-5 space-y-1 shadow-sm">
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-1.5 text-light-tertiary text-xs font-label font-semibold">
               <Percent class="w-4 h-4 text-light-tertiary" />
@@ -376,7 +376,7 @@ onUnmounted(() => {
         </div>
 
         <!-- Bank Info -->
-        <div class="sm:col-span-2 bg-light-surface-container-lowest border border-light-outline-variant rounded-2xl p-5 shadow-xs">
+        <div class="sm:col-span-2 bg-light-surface-container-lowest border border-light-outline-variant rounded-2xl p-5 shadow-sm">
           <div class="flex items-center gap-1.5 text-light-on-surface-variant text-xs font-label font-semibold mb-2">
             <Building2 class="w-4 h-4 text-light-primary" />
             Rekening Pencairan Dana (Bank Info)
@@ -393,7 +393,7 @@ onUnmounted(() => {
       </section>
 
       <!-- ── Live Sales Feed ───────────────────────────────────────────────── -->
-      <section aria-label="Riwayat Penjualan Langsung" class="bg-light-surface-container-lowest border border-light-outline-variant rounded-2xl overflow-hidden shadow-xs">
+      <section aria-label="Riwayat Penjualan Langsung" class="bg-light-surface-container-lowest border border-light-outline-variant rounded-2xl overflow-hidden shadow-sm">
         <!-- Section header -->
         <div class="flex items-center justify-between px-5 py-4 border-b border-light-outline-variant bg-light-surface-container-low">
           <div class="flex items-center gap-2">

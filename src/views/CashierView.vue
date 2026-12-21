@@ -619,7 +619,7 @@
               <div class="text-[11px] font-label bg-light-surface-container-low rounded-md px-2 py-1 border border-light-outline-variant">
                 Split: <span class="text-light-tertiary font-semibold">Venue {{ addToCartModal.tenant?.venue_share_percent ?? 10 }}%</span>
                 <span class="text-light-on-surface-variant mx-1">•</span>
-                <span class="text-light-warning font-semibold">EO {{ addToCartModal.tenant?.organizer_share_percent ?? 0 }}%</span>
+                <span class="text-warning-dark font-semibold">Organizer {{ addToCartModal.tenant?.organizer_share_percent ?? 0 }}%</span>
                 <span class="text-light-on-surface-variant mx-1">•</span>
                 <span class="text-light-primary font-semibold">Tenant {{ Math.max(0, 100 - (Number(addToCartModal.tenant?.venue_share_percent ?? 10) + Number(addToCartModal.tenant?.organizer_share_percent ?? 0))) }}%</span>
               </div>
@@ -719,7 +719,7 @@
             <!-- Supervisor PIN -->
             <div>
               <label class="text-xs text-light-on-surface-variant uppercase tracking-wider font-label font-semibold mb-1.5 flex items-center gap-1.5">
-                <Lock class="w-3.5 h-3.5 text-light-warning" />
+                <Lock class="w-3.5 h-3.5 text-warning-dark" />
                 <span>PIN Supervisor / Admin</span>
                 <span class="text-light-error">*</span>
               </label>
@@ -937,7 +937,7 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   ShoppingCart, CalendarDays, Hash, X, Plus, CreditCard, Clock,
-  ChevronUp, AlertCircle, CheckCircle, Loader2, RefreshCw,
+  AlertCircle, CheckCircle, Loader2, RefreshCw,
   Smartphone, Banknote, AlertTriangle, XCircle, ShieldCheck,
   Receipt, Copy, Check, LogOut, Lock, Search, Delete
 } from 'lucide-vue-next'
@@ -966,11 +966,12 @@ async function handleLogout() {
 
 const errorMessage = ref('')
 const successMessage = ref('')
-const loadingEvents = ref(false)
 const loadingTenants = ref(false)
 const loadingTransactions = ref(false)
 const processingPayment = ref(false)
 let checkoutInFlight = false
+let loadedEventId = ''
+let realtimeDebounceTimer = null
 
 const events = ref([])
 const selectedEventId = ref('')
@@ -1127,7 +1128,6 @@ watch(cart, () => {
 }, { deep: true })
 
 const paymentMethod = ref('QRIS')
-const receiptCode = ref('AUTO')
 
 const cashTendered = ref(null)
 const cashTenderedDisplay = ref('')
@@ -1471,7 +1471,6 @@ function showSuccess(msg) {
 // ─── Data Fetching ────────────────────────────────────────────────────────────
 
 async function fetchEvents() {
-  loadingEvents.value = true
   try {
     const data = await fetchGlobalEvents()
     // Filter to only ACTIVE events (exclude COMPLETED)
@@ -1488,14 +1487,13 @@ async function fetchEvents() {
       await onEventChange()
     } else {
       selectedEventId.value = ''
+      loadedEventId = ''
       setGlobalEventId('')
       tenants.value = []
-      cart.value = []
+      clearCart()
     }
   } catch (err) {
     showError('Gagal memuat events: ' + err.message)
-  } finally {
-    loadingEvents.value = false
   }
 }
 
@@ -1587,6 +1585,9 @@ async function fetchRecentTransactions() {
 // ─── Event Change ─────────────────────────────────────────────────────────────
 
 async function onEventChange() {
+  if (!selectedEventId.value || selectedEventId.value === loadedEventId) return
+  loadedEventId = selectedEventId.value
+
   if (selectedEventId.value && selectedEventId.value !== globalEventId.value) {
     setGlobalEventId(selectedEventId.value)
   }
@@ -1600,7 +1601,6 @@ async function onEventChange() {
     }
   }
   currentEventScope = selectedEventId.value
-  receiptCode.value = 'AUTO'
   tenantSearchQuery.value = ''
   selectedTenantCategory.value = 'ALL'
   txSearchQuery.value = ''
@@ -1617,9 +1617,21 @@ async function handleMobileEventSelect(e) {
   await onEventChange()
 }
 
-// ─── Realtime Subscription ────────────────────────────────────────────────────
+// ─── Realtime Subscription (Debounced 300ms) ──────────────────────────────────
+
+function scheduleRecentTransactionsRefresh() {
+  if (realtimeDebounceTimer) clearTimeout(realtimeDebounceTimer)
+  realtimeDebounceTimer = setTimeout(() => {
+    realtimeDebounceTimer = null
+    fetchRecentTransactions()
+  }, 300)
+}
 
 function cleanupRealtime() {
+  if (realtimeDebounceTimer) {
+    clearTimeout(realtimeDebounceTimer)
+    realtimeDebounceTimer = null
+  }
   if (realtimeChannel) {
     try {
       supabase.removeChannel(realtimeChannel)
@@ -1646,7 +1658,7 @@ function subscribeRealtime() {
         table: 'transactions',
         filter: `event_id=eq.${selectedEventId.value}`
       },
-      () => { fetchRecentTransactions() }
+      () => { scheduleRecentTransactionsRefresh() }
     )
     .on(
       'postgres_changes',
@@ -1655,7 +1667,7 @@ function subscribeRealtime() {
         schema: 'public',
         table: 'transaction_items',
       },
-      () => { fetchRecentTransactions() }
+      () => { scheduleRecentTransactionsRefresh() }
     )
     .subscribe((status, err) => {
       if (err) {
@@ -1748,7 +1760,6 @@ async function processPayment() {
 
     // Clear cart + idempotency key + cash inputs
     clearCart()
-    receiptCode.value = 'AUTO'
 
     // Open Digital Receipt Modal
     receiptModal.value = {
@@ -1787,7 +1798,9 @@ function formatDate(isoString) {
 // ─── Lifecycle ────────────────────────────────────────────────────────────────
 
 onMounted(async () => {
-  await fetchEvents()
+  if (globalEvents.value.length === 0) {
+    await fetchEvents()
+  }
 })
 
 onUnmounted(() => {
@@ -1815,22 +1828,6 @@ onUnmounted(() => {
 .modal-enter-from,
 .modal-leave-to {
   opacity: 0;
-}
-
-/* Drawer transition */
-.drawer-enter-active,
-.drawer-leave-active {
-  transition: all 0.25s ease;
-  overflow: hidden;
-}
-.drawer-enter-from,
-.drawer-leave-to {
-  max-height: 0 !important;
-  opacity: 0;
-}
-.drawer-enter-to,
-.drawer-leave-from {
-  max-height: 560px;
 }
 
 /* Hide scrollbar utility */

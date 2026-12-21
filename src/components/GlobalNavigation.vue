@@ -99,7 +99,7 @@ const userInitial = computed(() => {
         <!-- Brand & Title -->
         <div class="flex items-center justify-between gap-gutter-sm">
           <router-link to="/" class="flex items-center gap-gutter-sm group">
-            <div class="w-9 h-9 rounded-md bg-light-primary text-light-on-primary flex items-center justify-center shrink-0 shadow-xs transition-transform group-hover:scale-105">
+            <div class="w-9 h-9 rounded-md bg-light-primary text-light-on-primary flex items-center justify-center shrink-0 shadow-sm transition-transform group-hover:scale-105">
               <span class="material-symbols-outlined text-[20px]" style="font-variation-settings: 'FILL' 1;" aria-hidden="true">point_of_sale</span>
             </div>
             <div class="sidebar-label min-w-0">
@@ -137,7 +137,7 @@ const userInitial = computed(() => {
           <router-link
             to="/"
             :class="isNavActive('cashier')
-              ? 'bg-light-primary text-light-on-primary font-bold shadow-xs'
+              ? 'bg-light-primary text-light-on-primary font-bold shadow-sm'
               : 'text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container-low font-medium'"
             class="flex items-center gap-gutter-sm px-gutter-sm py-gutter-md rounded-md font-label text-label-md transition-colors duration-state-change"
           >
@@ -153,7 +153,7 @@ const userInitial = computed(() => {
           <router-link
             to="/admin?tab=overview"
             :class="isNavActive('overview')
-              ? 'bg-light-primary text-light-on-primary font-bold shadow-xs'
+              ? 'bg-light-primary text-light-on-primary font-bold shadow-sm'
               : 'text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container-low font-medium'"
             class="flex items-center gap-gutter-sm px-gutter-sm py-gutter-md rounded-md font-label text-label-md transition-colors duration-state-change"
           >
@@ -169,7 +169,7 @@ const userInitial = computed(() => {
           <router-link
             to="/admin?tab=lineup"
             :class="isNavActive('lineup')
-              ? 'bg-light-primary text-light-on-primary font-bold shadow-xs'
+              ? 'bg-light-primary text-light-on-primary font-bold shadow-sm'
               : 'text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container-low font-medium'"
             class="flex items-center gap-gutter-sm px-gutter-sm py-gutter-md rounded-md font-label text-label-md transition-colors duration-state-change"
           >
@@ -185,7 +185,7 @@ const userInitial = computed(() => {
           <router-link
             to="/admin?tab=master"
             :class="isNavActive('master')
-              ? 'bg-light-primary text-light-on-primary font-bold shadow-xs'
+              ? 'bg-light-primary text-light-on-primary font-bold shadow-sm'
               : 'text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container-low font-medium'"
             class="flex items-center gap-gutter-sm px-gutter-sm py-gutter-md rounded-md font-label text-label-md transition-colors duration-state-change"
           >
