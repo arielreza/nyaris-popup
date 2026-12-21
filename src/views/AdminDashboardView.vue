@@ -39,6 +39,7 @@ import { supabase } from '@/lib/supabase.js'
 import { useAuth } from '@/lib/useAuth.js'
 import { useEvents } from '@/lib/useEvents.js'
 import { formatRupiah } from '@/lib/currency.js'
+import { getLocalDateString } from '@/lib/date.js'
 import DateRangePicker from '@/components/DateRangePicker.vue'
 import { generateEventSettlementPdf, generateTenantSettlementPdf } from '@/lib/exportSettlementPdf.js'
 
@@ -251,7 +252,7 @@ const newEventTenantTakeHome = computed(() => {
   return Math.max(0, 100 - newEventTotalCut.value)
 })
 
-const todayStr = new Date().toISOString().slice(0, 10)
+const todayStr = getLocalDateString()
 const eventStartDate = ref(todayStr)
 const eventEndDate = ref(todayStr)
 const creatingEvent = ref(false)
@@ -438,7 +439,9 @@ const settlementRows = computed(() => {
   })
 })
 
-// ─── Data Fetching ────────────────────────────────────────────────────────────
+// ─── Data Fetching (with Request Sequence Guard) ─────────────────────────────
+
+let eventLoadSeq = 0
 
 async function fetchEvents() {
   loadingEvents.value = true
@@ -448,47 +451,76 @@ async function fetchEvents() {
     return data
   } catch (err) {
     console.error('fetchEvents error:', err)
+    showToast('error', 'Gagal memuat daftar event: ' + (err?.message || 'Periksa koneksi Anda'))
   } finally {
     loadingEvents.value = false
   }
 }
 
-async function fetchTenants(eventId) {
+async function fetchTenants(eventId, reqSeq = eventLoadSeq) {
   if (!eventId) { tenants.value = []; return }
   loadingTenants.value = true
-  const { data, error } = await supabase
-    .from('tenants')
-    .select('*')
-    .eq('event_id', eventId)
-    .order('booth_number', { ascending: true })
-  loadingTenants.value = false
-  if (!error) tenants.value = data
+  try {
+    const { data, error } = await supabase
+      .from('tenants')
+      .select('*')
+      .eq('event_id', eventId)
+      .order('booth_number', { ascending: true })
+    if (reqSeq !== eventLoadSeq) return
+    if (error) {
+      showToast('error', 'Gagal memuat daftar booth: ' + error.message)
+      return
+    }
+    tenants.value = data || []
+  } catch (err) {
+    if (reqSeq === eventLoadSeq) {
+      showToast('error', 'Gagal memuat daftar booth: ' + (err?.message || 'Periksa koneksi Anda'))
+    }
+  } finally {
+    if (reqSeq === eventLoadSeq) {
+      loadingTenants.value = false
+    }
+  }
 }
 
-async function fetchTransactionItems(eventId) {
+async function fetchTransactionItems(eventId, reqSeq = eventLoadSeq) {
   if (!eventId) {
     transactionItems.value = []
     transactions.value = []
     return
   }
   loadingItems.value = true
-  const [itemsRes, txRes] = await Promise.all([
-    supabase
-      .from('transaction_items')
-      .select(`
-        *,
-        transactions!inner(id, receipt_code, payment_method, status, total_amount, cash_tendered, change_amount, event_id, created_at)
-      `)
-      .eq('transactions.event_id', eventId),
-    supabase
-      .from('transactions')
-      .select('id, receipt_code, payment_method, total_amount, cash_tendered, change_amount, status, event_id, created_at')
-      .eq('event_id', eventId)
-      .order('created_at', { ascending: false })
-  ])
-  loadingItems.value = false
-  if (!itemsRes.error) transactionItems.value = itemsRes.data || []
-  if (!txRes.error) transactions.value = txRes.data || []
+  try {
+    const [itemsRes, txRes] = await Promise.all([
+      supabase
+        .from('transaction_items')
+        .select(`
+          *,
+          transactions!inner(id, receipt_code, payment_method, status, total_amount, cash_tendered, change_amount, event_id, created_at)
+        `)
+        .eq('transactions.event_id', eventId),
+      supabase
+        .from('transactions')
+        .select('id, receipt_code, payment_method, total_amount, cash_tendered, change_amount, status, event_id, created_at')
+        .eq('event_id', eventId)
+        .order('created_at', { ascending: false })
+    ])
+    if (reqSeq !== eventLoadSeq) return
+    if (itemsRes.error || txRes.error) {
+      showToast('error', 'Gagal memuat data transaksi: ' + (itemsRes.error?.message || txRes.error?.message))
+      return
+    }
+    transactionItems.value = itemsRes.data || []
+    transactions.value = txRes.data || []
+  } catch (err) {
+    if (reqSeq === eventLoadSeq) {
+      showToast('error', 'Gagal memuat data transaksi: ' + (err?.message || 'Periksa koneksi Anda'))
+    }
+  } finally {
+    if (reqSeq === eventLoadSeq) {
+      loadingItems.value = false
+    }
+  }
 }
 
 // ─── Realtime ─────────────────────────────────────────────────────────────────
@@ -510,12 +542,12 @@ function subscribeRealtime(eventId) {
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'transaction_items' },
-      () => { fetchTransactionItems(eventId) }
+      () => { fetchTransactionItems(eventId, eventLoadSeq) }
     )
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'transactions', filter: `event_id=eq.${eventId}` },
-      () => { fetchTransactionItems(eventId) }
+      () => { fetchTransactionItems(eventId, eventLoadSeq) }
     )
     .subscribe((status, err) => {
       if (err) console.warn('[Admin Realtime] Subscription status:', status, err)
@@ -525,11 +557,12 @@ function subscribeRealtime(eventId) {
 // ─── Watch selected event ─────────────────────────────────────────────────────
 
 watch(selectedEventId, (id) => {
+  const reqSeq = ++eventLoadSeq
   if (id && id !== globalEventId.value) {
     setGlobalEventId(id)
   }
-  fetchTenants(id)
-  fetchTransactionItems(id)
+  fetchTenants(id, reqSeq)
+  fetchTransactionItems(id, reqSeq)
   subscribeRealtime(id)
   showAddTenantForm.value = false
   showEditEventForm.value = false
@@ -611,7 +644,7 @@ async function createEvent() {
   selectedEventId.value = data.id
   setGlobalEventId(data.id)
   newEvent.value = { name: '', venue: '', venue_share_percent: 10, organizer_share_percent: 0 }
-  const today = new Date().toISOString().slice(0, 10)
+  const today = getLocalDateString()
   eventStartDate.value = today
   eventEndDate.value = today
   showCreateEventForm.value = false
@@ -754,10 +787,14 @@ async function addTenant() {
 
 async function copyPortalLink(tenant) {
   const url = `${window.location.origin}/tenant/${tenant.access_token}`
-  await navigator.clipboard.writeText(url)
-  copiedId.value = tenant.id
-  showToast('success', `Link portal untuk ${tenant.name} berhasil disalin!`)
-  setTimeout(() => { copiedId.value = null }, 2000)
+  try {
+    await navigator.clipboard.writeText(url)
+    copiedId.value = tenant.id
+    showToast('success', `Link portal untuk ${tenant.name} berhasil disalin!`)
+    setTimeout(() => { copiedId.value = null }, 2000)
+  } catch (err) {
+    showToast('error', 'Gagal menyalin link portal: ' + (err?.message || 'Izin clipboard ditolak'))
+  }
 }
 
 async function copyBankAccount(bankStr) {
@@ -849,13 +886,19 @@ async function copyTenantPortalInvite(tenant) {
 
 async function togglePayoutStatus(tenant) {
   const next = tenant.payout_status === 'PENDING' ? 'SETTLED' : 'PENDING'
-  const { error } = await supabase
-    .from('tenants')
-    .update({ payout_status: next })
-    .eq('id', tenant.id)
-  if (!error) {
+  try {
+    const { error } = await supabase
+      .from('tenants')
+      .update({ payout_status: next })
+      .eq('id', tenant.id)
+    if (error) {
+      showToast('error', 'Gagal mengubah status transfer: ' + error.message)
+      return
+    }
     const idx = tenants.value.findIndex((t) => t.id === tenant.id)
     if (idx !== -1) tenants.value[idx].payout_status = next
+  } catch (err) {
+    showToast('error', 'Gagal mengubah status transfer: ' + (err?.message || 'Periksa koneksi Anda'))
   }
 }
 
@@ -1593,20 +1636,34 @@ async function saveEditMasterTenant() {
     return
   }
 
-  // Sync updated bank_info to linked tenants rows in active event lineup if empty or matching previous master value
-  if (selectedEventId.value && composedBank) {
+  // Sync updated bank_info to all linked tenants across ALL ACTIVE events
+  if (composedBank) {
     try {
-      await supabase
-        .from('tenants')
-        .update({ bank_info: composedBank })
-        .eq('event_id', selectedEventId.value)
-        .eq('master_tenant_id', data.id)
+      const activeEventIds = events.value
+        .filter((ev) => {
+          const isCompleted = (ev.status || '').toUpperCase() === 'COMPLETED'
+          const isActive = ev.status ? ev.status.toUpperCase() === 'ACTIVE' : ev.is_active !== false
+          return isActive && !isCompleted
+        })
+        .map((ev) => ev.id)
 
-      tenants.value.forEach((t) => {
-        if (t.master_tenant_id === data.id) {
-          t.bank_info = composedBank
+      if (activeEventIds.length > 0) {
+        const { error: syncBankErr } = await supabase
+          .from('tenants')
+          .update({ bank_info: composedBank })
+          .in('event_id', activeEventIds)
+          .eq('master_tenant_id', data.id)
+
+        if (syncBankErr) {
+          console.warn('Could not sync bank info to active event tenants:', syncBankErr)
+        } else if (activeEventIds.includes(selectedEventId.value)) {
+          tenants.value.forEach((t) => {
+            if (t.master_tenant_id === data.id) {
+              t.bank_info = composedBank
+            }
+          })
         }
-      })
+      }
     } catch (e) {
       console.warn('Could not sync bank info to active event tenants:', e)
     }
@@ -1624,12 +1681,19 @@ async function saveEditMasterTenant() {
 
 async function deleteMasterTenant(mt) {
   if (!confirm(`Hapus brand "${mt.name}" dari Master Directory? Riwayat event sebelumnya tetap tersimpan.`)) return
-  const { error } = await supabase
-    .from('master_tenants')
-    .delete()
-    .eq('id', mt.id)
-  if (!error) {
+  try {
+    const { error } = await supabase
+      .from('master_tenants')
+      .delete()
+      .eq('id', mt.id)
+    if (error) {
+      showToast('error', 'Gagal menghapus brand: ' + error.message)
+      return
+    }
     masterTenants.value = masterTenants.value.filter((m) => m.id !== mt.id)
+    showToast('success', `Brand "${mt.name}" berhasil dihapus dari Database Brand.`)
+  } catch (err) {
+    showToast('error', 'Gagal menghapus brand: ' + (err?.message || 'Periksa koneksi Anda'))
   }
 }
 
@@ -1898,11 +1962,17 @@ async function confirmAssignMastersToLineup() {
 
   assigningLineup.value = false
 
-  if (!error && data) {
+  if (error) {
+    showToast('error', 'Gagal menugaskan brand ke lineup: ' + error.message)
+    return
+  }
+
+  if (data) {
     tenants.value.push(...data)
     showAssignLineupModal.value = false
     selectedMasterIds.value.clear()
     lineupAssignBooths.value = {}
+    showToast('success', `${data.length} brand berhasil ditugaskan ke lineup.`)
     fetchMasterTenants()
   }
 }
@@ -1952,7 +2022,7 @@ async function copyTenantWaSummary(row) {
     : ''
   const totalSharePct = Number(row.venue_share_percent ?? ev.venue_share_percent ?? 10) + Number(row.organizer_share_percent ?? ev.organizer_share_percent ?? 0)
   const combinedCut = Number(row.venueCut || 0) + Number(row.orgCut || 0)
-  const bankStr = row.bank_info?.trim() || 'Belum diisi'
+  const bankStr = row.bankDisplay?.trim() || row.bank_info?.trim() || 'Belum diisi'
   const portalUrl = `${window.location.origin}/tenant/${row.access_token}`
 
   const msg = [
@@ -2111,6 +2181,40 @@ async function copyTenantWaSummary(row) {
 
   <!-- ── Unlocked Admin Dashboard ──────────────────────────────────────── -->
   <div v-else class="min-h-screen bg-light-surface text-light-on-surface font-body overflow-x-hidden w-full max-w-full">
+    <!-- Mobile compact utility bar (< 1024px) for easy Logout & Lock access -->
+    <div class="lg:hidden sticky top-0 z-30 bg-light-surface-container-lowest border-b border-light-outline-variant px-4 py-2.5 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2 min-w-0">
+        <div class="w-7 h-7 rounded-md bg-light-primary text-light-on-primary flex items-center justify-center shrink-0">
+          <span class="material-symbols-outlined text-[16px]" style="font-variation-settings: 'FILL' 1;" aria-hidden="true">point_of_sale</span>
+        </div>
+        <span class="font-headline font-bold text-sm text-light-on-surface truncate">
+          PopUpPOS <span class="text-light-primary">Admin</span>
+        </span>
+      </div>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button
+          v-if="activeTab === 'lineup'"
+          @click="lockAdmin"
+          type="button"
+          title="Kunci sesi Admin"
+          aria-label="Kunci sesi Admin"
+          class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-light-surface-container-low border border-light-outline-variant text-light-on-surface-variant hover:text-light-on-surface font-label text-xs font-semibold transition-colors cursor-pointer touch-manipulation"
+        >
+          <Lock class="w-3.5 h-3.5 text-light-primary" />
+          <span>Kunci</span>
+        </button>
+        <button
+          @click="handleLogout"
+          type="button"
+          title="Keluar dari akun staf"
+          aria-label="Keluar dari akun staf"
+          class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-light-surface-container-low border border-light-outline-variant text-light-tertiary hover:bg-light-tertiary-container hover:text-light-on-tertiary-container font-label text-xs font-semibold transition-colors cursor-pointer touch-manipulation"
+        >
+          <LogOut class="w-3.5 h-3.5" />
+          <span>Keluar</span>
+        </button>
+      </div>
+    </div>
 
     <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6 sm:space-y-8 pb-24 sm:pb-12 overflow-x-hidden w-full max-w-full">
 <!-- ════════════════════════════════════════════════════════════════
@@ -3250,7 +3354,7 @@ async function copyTenantWaSummary(row) {
             <button
               @click="lockAdmin"
               type="button"
-              class="inline-flex items-center gap-1.5 px-3 py-2 rounded-md bg-light-surface-container-low hover:bg-light-surface-container text-light-on-surface-variant hover:text-light-on-surface border border-light-outline-variant font-label text-label-md transition-colors cursor-pointer shrink-0"
+              class="inline-flex lg:hidden items-center gap-1.5 px-3 py-2 rounded-md bg-light-surface-container-low hover:bg-light-surface-container text-light-on-surface-variant hover:text-light-on-surface border border-light-outline-variant font-label text-label-md transition-colors cursor-pointer shrink-0"
               title="Kunci sesi Admin"
             >
               <Lock class="w-4 h-4 text-light-primary" />
@@ -3407,8 +3511,8 @@ async function copyTenantWaSummary(row) {
                           <span v-if="m.whatsapp" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">{{ m.whatsapp }}</span>
                         </div>
                         <a
-                          v-if="m.whatsapp"
-                          :href="'https://wa.me/' + m.whatsapp.replace(/\D/g, '')"
+                          v-if="m.whatsapp && normalizeWhatsappNumber(m.whatsapp)"
+                          :href="'https://wa.me/' + normalizeWhatsappNumber(m.whatsapp)"
                           target="_blank"
                           rel="noopener noreferrer"
                           :aria-label="'Chat WhatsApp ' + (m.pic_name || m.name)"
@@ -3554,8 +3658,8 @@ async function copyTenantWaSummary(row) {
                   </span>
                 </div>
                 <a
-                  v-if="m.whatsapp"
-                  :href="'https://wa.me/' + m.whatsapp.replace(/\D/g, '')"
+                  v-if="m.whatsapp && normalizeWhatsappNumber(m.whatsapp)"
+                  :href="'https://wa.me/' + normalizeWhatsappNumber(m.whatsapp)"
                   target="_blank"
                   rel="noopener noreferrer"
                   :aria-label="'Chat WhatsApp ' + (m.pic_name || m.name)"
@@ -3792,8 +3896,8 @@ async function copyTenantWaSummary(row) {
 
           <!-- Filters bar -->
           <div class="p-4 border-b border-light-outline-variant bg-light-surface-container-low flex flex-wrap gap-3 items-center justify-between">
-            <div class="flex items-center gap-3 flex-1 min-w-[240px]">
-              <div class="relative flex-1">
+            <div class="flex flex-wrap sm:flex-nowrap items-center gap-3 flex-1 min-w-0 w-full">
+              <div class="relative flex-1 min-w-[180px]">
                 <Search class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-light-on-surface-variant pointer-events-none" />
                 <input
                   v-model="assignLineupSearch"
@@ -3802,7 +3906,7 @@ async function copyTenantWaSummary(row) {
                   class="w-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface rounded-md pl-9 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-light-primary focus:border-light-primary placeholder:text-light-on-surface-variant"
                 />
               </div>
-              <div class="relative min-w-[170px]">
+              <div class="relative w-full sm:w-auto sm:min-w-[170px]">
                 <select
                   v-model="assignLineupCategory"
                   class="w-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface rounded-md px-3 py-2 text-sm appearance-none focus:outline-none focus:ring-2 focus:ring-light-primary pr-8 cursor-pointer"
@@ -4325,7 +4429,7 @@ async function copyTenantWaSummary(row) {
     >
       <div
         v-if="toast.show"
-        class="fixed bottom-6 right-6 z-50 max-w-md shadow-2xl rounded-lg border p-4 flex items-start gap-3 backdrop-blur-md bg-light-surface-container-lowest text-light-on-surface"
+        class="fixed bottom-24 lg:bottom-6 left-4 right-4 sm:left-auto sm:right-6 z-50 sm:max-w-md shadow-2xl rounded-lg border p-4 flex items-start gap-3 backdrop-blur-md bg-light-surface-container-lowest text-light-on-surface"
         :class="{
           'border-light-primary/40': toast.type === 'success',
           'border-light-error/40': toast.type === 'error',

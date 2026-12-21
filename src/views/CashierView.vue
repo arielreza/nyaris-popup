@@ -3,12 +3,12 @@
 
     <!-- Error Banner -->
     <Transition name="slide-down">
-      <div v-if="errorMessage" class="fixed top-16 left-0 right-0 z-50 bg-light-error text-light-on-error px-4 py-3 flex items-center justify-between shadow-lg">
+      <div v-if="errorMessage" class="fixed top-4 left-4 right-4 lg:left-64 lg:ml-4 z-50 bg-light-error text-light-on-error px-4 py-3 rounded-lg flex items-center justify-between shadow-lg">
         <div class="flex items-center gap-2">
           <AlertCircle class="w-5 h-5 flex-shrink-0" />
           <span class="text-sm font-medium">{{ errorMessage }}</span>
         </div>
-        <button @click="errorMessage = ''" class="ml-4 hover:bg-black/10 rounded-lg p-1 transition-colors">
+        <button @click="errorMessage = ''" class="ml-4 hover:bg-black/10 rounded-lg p-1 transition-colors" aria-label="Tutup pesan error">
           <X class="w-4 h-4" />
         </button>
       </div>
@@ -16,15 +16,15 @@
 
     <!-- Success Toast -->
     <Transition name="slide-down">
-      <div v-if="successMessage" class="fixed top-16 left-0 right-0 z-50 bg-light-secondary-container text-light-on-secondary-container px-4 py-3 flex items-center justify-between shadow-lg">
+      <div v-if="successMessage" class="fixed top-4 left-4 right-4 lg:left-64 lg:ml-4 z-50 bg-light-secondary-container text-light-on-secondary-container border border-light-primary/30 px-4 py-3 rounded-lg flex items-center justify-between shadow-lg">
         <div class="flex items-center gap-2">
-          <CheckCircle class="w-5 h-5 flex-shrink-0" />
+          <CheckCircle class="w-5 h-5 flex-shrink-0 text-light-primary" />
           <span class="text-sm font-medium">{{ successMessage }}</span>
         </div>
       </div>
     </Transition>
 
-    <!-- Mobile compact header (only shown on mobile, GlobalNavigation handles desktop top nav) -->
+    <!-- Mobile compact header (only shown on mobile, GlobalNavigation handles desktop sidebar) -->
     <header class="lg:hidden sticky top-0 z-30 bg-light-surface-container-lowest border-b border-light-outline-variant px-3 py-2 flex items-center justify-between gap-2">
       <div class="flex-1 min-w-0">
         <div class="w-full flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-md bg-light-secondary-container border border-light-outline-variant relative">
@@ -45,6 +45,16 @@
           <span class="material-symbols-outlined text-[16px] text-light-on-secondary-container shrink-0 absolute right-2 pointer-events-none" aria-hidden="true">expand_more</span>
         </div>
       </div>
+      <button
+        type="button"
+        @click="handleLogout"
+        title="Keluar dari akun staf"
+        aria-label="Keluar dari akun staf"
+        class="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-light-surface-container-low border border-light-outline-variant text-light-tertiary hover:bg-light-tertiary-container hover:text-light-on-tertiary-container font-label text-xs font-semibold transition-colors cursor-pointer touch-manipulation"
+      >
+        <LogOut class="w-3.5 h-3.5" />
+        <span>Keluar</span>
+      </button>
     </header>
 
     <!-- Main workspace -->
@@ -656,10 +666,6 @@
                   class="px-2.5 py-1 text-xs font-mono font-semibold rounded-md bg-light-surface-container-low border border-light-outline-variant hover:border-light-primary text-light-on-surface transition-colors active:scale-95 cursor-pointer touch-manipulation select-none tabular-nums">
                   +100.000
                 </button>
-                <button type="button" @click="clearAmount"
-                  class="px-2.5 py-1 text-xs font-label font-semibold rounded-md bg-light-error-container text-light-error border border-light-error/30 hover:opacity-80 transition-colors active:scale-95 ml-auto cursor-pointer touch-manipulation select-none">
-                  Clear
-                </button>
               </div>
             </div>
 
@@ -951,8 +957,9 @@ const {
 } = useEvents()
 
 async function handleLogout() {
+  setGlobalEventId('')
   await signOut()
-  router.push('/login')
+  router.replace('/login')
 }
 
 // ─── State ────────────────────────────────────────────────────────────────────
@@ -1409,7 +1416,7 @@ function openReceiptModalFromRecent(tx) {
   }
 }
 
-function copyReceiptText() {
+async function copyReceiptText() {
   if (!receiptModal.value.transaction) return
   const tx = receiptModal.value.transaction
   const items = receiptModal.value.items || []
@@ -1437,10 +1444,14 @@ function copyReceiptText() {
   }
   text += `${dSep}\nTerima kasih telah berbelanja!\n`
 
-  navigator.clipboard.writeText(text)
-  receiptModal.value.copied = true
-  showSuccess('Teks struk berhasil disalin!')
-  setTimeout(() => { receiptModal.value.copied = false }, 3000)
+  try {
+    await navigator.clipboard.writeText(text)
+    receiptModal.value.copied = true
+    showSuccess('Teks struk berhasil disalin!')
+    setTimeout(() => { receiptModal.value.copied = false }, 3000)
+  } catch (err) {
+    showError('Gagal menyalin teks struk: ' + (err?.message || 'Izin clipboard ditolak'))
+  }
 }
 
 // ─── Notifications ────────────────────────────────────────────────────────────
@@ -1488,6 +1499,32 @@ async function fetchEvents() {
   }
 }
 
+function syncCartWithLatestTenants() {
+  if (!cart.value.length || !tenants.value.length) return { missingTenantNames: [] }
+  const tenantMap = new Map(tenants.value.map((t) => [t.id, t]))
+  const missingTenantNames = []
+
+  cart.value = cart.value.map((item) => {
+    const latest = tenantMap.get(item.tenantId)
+    if (!latest) {
+      missingTenantNames.push(item.tenantName || 'Tenant')
+      return item
+    }
+    const venueShare = Number(latest.venue_share_percent ?? 10)
+    const orgShare = Number(latest.organizer_share_percent ?? 0)
+    return {
+      ...item,
+      tenantName: latest.name || item.tenantName,
+      boothNumber: latest.booth_number || '',
+      venueSharePercent: venueShare,
+      organizerSharePercent: orgShare,
+      sharePercent: venueShare + orgShare,
+    }
+  })
+
+  return { missingTenantNames }
+}
+
 async function fetchTenants() {
   if (!selectedEventId.value) { tenants.value = []; return }
   loadingTenants.value = true
@@ -1499,6 +1536,7 @@ async function fetchTenants() {
       .order('booth_number', { ascending: true })
     if (error) throw error
     tenants.value = data || []
+    syncCartWithLatestTenants()
   } catch (err) {
     showError('Gagal memuat tenant: ' + err.message)
   } finally {
@@ -1536,7 +1574,7 @@ async function fetchRecentTransactions() {
       `)
       .eq('event_id', selectedEventId.value)
       .order('created_at', { ascending: false })
-      .limit(10)
+      .limit(100)
     if (error) throw error
     recentTransactions.value = data || []
   } catch (err) {
@@ -1648,6 +1686,15 @@ async function processPayment() {
   processingPayment.value = true
 
   try {
+    // Sync booth numbers & latest revenue-share percentages before checkout
+    if (tenants.value.length > 0) {
+      const { missingTenantNames } = syncCartWithLatestTenants()
+      if (missingTenantNames.length > 0) {
+        showError(`Booth "${missingTenantNames[0]}" sudah dihapus dari event ini. Hapus item tersebut dari keranjang sebelum melanjutkan.`)
+        return
+      }
+    }
+
     let recordedCashTendered = null
     let recordedChange = null
     if (paymentMethod.value === 'CASH') {

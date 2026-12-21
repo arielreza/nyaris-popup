@@ -10,10 +10,12 @@ import {
   Percent,
   Building2,
   CheckCircle2,
-  Wifi,
   WifiOff,
   AlertTriangle,
   XCircle,
+  CalendarDays,
+  MapPin,
+  RefreshCw,
 } from 'lucide-vue-next'
 import { supabase } from '@/lib/supabase.js'
 import { formatRupiah } from '@/lib/currency.js'
@@ -21,14 +23,19 @@ import { formatRupiah } from '@/lib/currency.js'
 // ─── State ────────────────────────────────────────────────────────────────────
 const route = useRoute()
 const loading = ref(true)
-const error = ref(false)
+const tokenInvalid = ref(false)
+const initialNetworkError = ref(false)
+const syncOffline = ref(false)
+const retrying = ref(false)
 const tenant = ref(null)
 const event = ref(null)
 const items = ref([])
 const totals = ref(null)
-const realtimeConnected = ref(false)
-let realtimeChannel = null
+const nowTick = ref(Date.now())
 let pollInterval = null
+let clockInterval = null
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 // ─── Computed ─────────────────────────────────────────────────────────────────
 const sortedItems = computed(() =>
@@ -36,10 +43,6 @@ const sortedItems = computed(() =>
     (a, b) =>
       new Date(b.transaction_created_at) - new Date(a.transaction_created_at)
   )
-)
-
-const completedCount = computed(() =>
-  items.value.filter((i) => i.transaction_status === 'COMPLETED').length
 )
 
 const combinedSharePercent = computed(() => {
@@ -54,7 +57,9 @@ const takeHomePercent = computed(() => {
 // ─── Relative time helper ─────────────────────────────────────────────────────
 function relativeTime(isoString) {
   if (!isoString) return ''
-  const diff = Math.floor((Date.now() - new Date(isoString).getTime()) / 1000)
+  const parsed = new Date(isoString).getTime()
+  if (isNaN(parsed)) return ''
+  const diff = Math.max(0, Math.floor((nowTick.value - parsed) / 1000))
   if (diff < 60) return `${diff}s lalu`
   if (diff < 3600) return `${Math.floor(diff / 60)} mnt lalu`
   if (diff < 86400) return `${Math.floor(diff / 3600)} jam lalu`
@@ -62,69 +67,101 @@ function relativeTime(isoString) {
 }
 
 // ─── Data fetching ─────────────────────────────────────────────────────────────
-async function fetchPortalData() {
-  const token = route.params.token
-  const { data, error: rpcError } = await supabase.rpc(
-    'get_tenant_portal_by_token',
-    { p_token: token }
-  )
-
-  if (rpcError || !data || !data.tenant || data.error) {
-    error.value = true
+async function fetchPortalData({ isManualRetry = false } = {}) {
+  const token = String(route.params.token || '').trim()
+  if (!UUID_REGEX.test(token)) {
+    tokenInvalid.value = true
+    initialNetworkError.value = false
     loading.value = false
     return
   }
 
-  tenant.value = data.tenant
-  event.value = data.event
-  items.value = data.items ?? []
-  totals.value = data.totals ?? {
-    total_gross: 0,
-    total_venue_cut: 0,
-    total_organizer_cut: 0,
-    total_combined_cut: 0,
-    total_net: 0,
+  if (isManualRetry) {
+    retrying.value = true
   }
-  loading.value = false
+
+  try {
+    const { data, error: rpcError } = await supabase.rpc(
+      'get_tenant_portal_by_token',
+      { p_token: token }
+    )
+
+    // Explicit invalid / not-found token response from RPC
+    if (data && data.error === 'Tenant not found') {
+      tokenInvalid.value = true
+      initialNetworkError.value = false
+      syncOffline.value = false
+      loading.value = false
+      return
+    }
+
+    // Transient RPC / network error
+    if (rpcError || !data || !data.tenant) {
+      if (tenant.value) {
+        // Keep already-loaded data intact and show non-destructive offline banner
+        syncOffline.value = true
+      } else {
+        initialNetworkError.value = true
+      }
+      loading.value = false
+      return
+    }
+
+    // Success: update data and clear any transient offline error state
+    tenant.value = data.tenant
+    event.value = data.event
+    items.value = data.items ?? []
+    totals.value = data.totals ?? {
+      total_gross: 0,
+      total_venue_cut: 0,
+      total_organizer_cut: 0,
+      total_combined_cut: 0,
+      total_net: 0,
+    }
+    tokenInvalid.value = false
+    initialNetworkError.value = false
+    syncOffline.value = false
+    nowTick.value = Date.now()
+    loading.value = false
+  } catch (_err) {
+    if (tenant.value) {
+      syncOffline.value = true
+    } else {
+      initialNetworkError.value = true
+    }
+    loading.value = false
+  } finally {
+    if (isManualRetry) {
+      retrying.value = false
+    }
+  }
 }
 
-// ─── Realtime subscription ─────────────────────────────────────────────────────
-function subscribeRealtime() {
-  realtimeChannel = supabase
-    .channel('tenant-portal-' + route.params.token)
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: 'transaction_items',
-        filter: `tenant_id=eq.${tenant.value.id}`,
-      },
-      async () => {
-        await fetchPortalData()
-      }
-    )
-    .subscribe((status) => {
-      realtimeConnected.value = status === 'SUBSCRIBED'
-    })
+async function retryFetch() {
+  await fetchPortalData({ isManualRetry: true })
+  if (!tokenInvalid.value && tenant.value && !pollInterval) {
+    pollInterval = setInterval(() => fetchPortalData(), 15000)
+  }
 }
 
 // ─── Lifecycle ─────────────────────────────────────────────────────────────────
 onMounted(async () => {
   await fetchPortalData()
-  if (!error.value && tenant.value) {
-    subscribeRealtime()
-    // Periodic refresh every 15s to guarantee fresh data for login-free anon sessions
-    pollInterval = setInterval(fetchPortalData, 15000)
+  if (!tokenInvalid.value && tenant.value) {
+    // Periodic auto-sync every 15s (works reliably for login-free anon sessions)
+    pollInterval = setInterval(() => fetchPortalData(), 15000)
   }
+  clockInterval = setInterval(() => {
+    nowTick.value = Date.now()
+  }, 30000)
 })
 
 onUnmounted(() => {
-  if (realtimeChannel) {
-    supabase.removeChannel(realtimeChannel)
-  }
   if (pollInterval) {
     clearInterval(pollInterval)
+  }
+  if (clockInterval) {
+    clearInterval(clockInterval)
   }
 })
 </script>
@@ -139,9 +176,9 @@ onUnmounted(() => {
     <p class="text-light-on-surface-variant text-sm font-body tracking-wide">Memuat portal tenant…</p>
   </div>
 
-  <!-- ── Error ─────────────────────────────────────────────────────────────── -->
+  <!-- ── Invalid Token Error ───────────────────────────────────────────────── -->
   <div
-    v-else-if="error"
+    v-else-if="tokenInvalid"
     class="min-h-screen bg-light-surface flex items-center justify-center p-6 text-light-on-surface"
   >
     <div
@@ -155,36 +192,86 @@ onUnmounted(() => {
     </div>
   </div>
 
+  <!-- ── Initial Network Error (with Retry) ────────────────────────────────── -->
+  <div
+    v-else-if="initialNetworkError"
+    class="min-h-screen bg-light-surface flex items-center justify-center p-6 text-light-on-surface"
+  >
+    <div
+      class="bg-light-surface-container-lowest border border-light-outline-variant rounded-2xl p-8 max-w-sm w-full flex flex-col items-center gap-4 text-center shadow-xs"
+    >
+      <WifiOff class="w-12 h-12 text-warning-dark" />
+      <p class="text-light-on-surface font-display font-bold text-lg">Koneksi Terputus</p>
+      <p class="text-light-on-surface-variant text-sm font-body">
+        Gagal terhubung ke server. Periksa koneksi internet Anda lalu coba muat ulang data portal.
+      </p>
+      <button
+        type="button"
+        @click="retryFetch"
+        :disabled="retrying"
+        class="inline-flex items-center gap-2 px-5 py-2.5 rounded-md bg-light-primary hover:bg-light-primary-container disabled:opacity-60 text-light-on-primary font-label text-sm font-bold transition-colors cursor-pointer"
+      >
+        <Loader2 v-if="retrying" class="w-4 h-4 animate-spin" />
+        <RefreshCw v-else class="w-4 h-4" />
+        <span>{{ retrying ? 'Mencoba lagi…' : 'Coba Lagi' }}</span>
+      </button>
+    </div>
+  </div>
+
   <!-- ── Main Portal ───────────────────────────────────────────────────────── -->
   <div v-else class="min-h-screen bg-light-surface text-light-on-surface font-body selection:bg-light-primary/20">
     <div class="max-w-2xl mx-auto px-4 py-8 space-y-6">
 
+      <!-- ── Transient Offline / Reconnect Banner ────────────────────────── -->
+      <div
+        v-if="syncOffline"
+        class="bg-light-tertiary-container/60 border border-light-tertiary/40 rounded-xl px-4 py-3 flex items-center justify-between gap-3 flex-wrap"
+        role="status"
+      >
+        <div class="flex items-center gap-2.5 min-w-0">
+          <WifiOff class="w-4 h-4 text-light-tertiary shrink-0" />
+          <p class="text-xs font-body text-light-on-tertiary-container leading-snug">
+            Koneksi terganggu. Menampilkan data terakhir yang berhasil dimuat.
+          </p>
+        </div>
+        <button
+          type="button"
+          @click="retryFetch"
+          :disabled="retrying"
+          class="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-light-surface-container-lowest border border-light-tertiary/40 text-light-tertiary hover:bg-light-surface-container-low font-label text-xs font-bold transition-colors cursor-pointer disabled:opacity-60"
+        >
+          <Loader2 v-if="retrying" class="w-3.5 h-3.5 animate-spin" />
+          <RefreshCw v-else class="w-3.5 h-3.5" />
+          <span>{{ retrying ? 'Menyambung…' : 'Coba Lagi' }}</span>
+        </button>
+      </div>
+
       <!-- ── Header ──────────────────────────────────────────────────────── -->
       <header class="bg-light-surface-container-lowest border border-light-outline-variant rounded-2xl p-6 space-y-3 shadow-xs">
         <!-- Brand row -->
-        <div class="flex items-center justify-between">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
           <span class="text-xs font-label font-bold tracking-widest text-light-primary uppercase">
             PopUpPOS · Portal Tenant
           </span>
-          <!-- Realtime indicator -->
+          <!-- Honest Auto-sync indicator -->
           <div
             :class="[
               'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-label font-semibold',
-              realtimeConnected
-                ? 'bg-light-secondary-container text-light-primary'
-                : 'bg-light-surface-container-low text-light-on-surface-variant'
+              syncOffline
+                ? 'bg-light-tertiary-container text-light-on-tertiary-container'
+                : 'bg-light-secondary-container text-light-primary'
             ]"
           >
             <span
               :class="[
                 'w-2 h-2 rounded-full',
-                realtimeConnected
-                  ? 'bg-light-primary animate-pulse'
-                  : 'bg-light-outline-variant',
+                syncOffline
+                  ? 'bg-light-tertiary'
+                  : 'bg-light-primary animate-pulse',
               ]"
             />
             <span>
-              {{ realtimeConnected ? 'LIVE' : 'OFFLINE' }}
+              {{ syncOffline ? 'Offline' : 'Auto-sync 15 dtk' }}
             </span>
           </div>
         </div>
@@ -193,6 +280,24 @@ onUnmounted(() => {
         <h1 class="text-2xl sm:text-3xl font-display font-bold text-light-on-surface leading-tight">
           {{ tenant.name }}
         </h1>
+
+        <!-- Event Metadata (Event Name, Venue & Dates) -->
+        <div
+          v-if="event?.name || event?.event_dates || event?.venue"
+          class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-light-on-surface-variant font-body pt-0.5"
+        >
+          <span v-if="event?.name" class="font-label font-semibold text-light-on-surface">
+            {{ event.name }}
+          </span>
+          <span v-if="event?.event_dates" class="inline-flex items-center gap-1 text-light-primary font-medium">
+            <CalendarDays class="w-3.5 h-3.5 shrink-0" />
+            <span>{{ event.event_dates }}</span>
+          </span>
+          <span v-if="event?.venue" class="inline-flex items-center gap-1">
+            <MapPin class="w-3.5 h-3.5 shrink-0" />
+            <span>{{ event.venue }}</span>
+          </span>
+        </div>
 
         <!-- Badges row -->
         <div class="flex flex-wrap items-center gap-2">
@@ -295,11 +400,11 @@ onUnmounted(() => {
             <span
               :class="[
                 'w-2.5 h-2.5 rounded-full',
-                realtimeConnected ? 'bg-light-primary animate-pulse' : 'bg-light-outline-variant',
+                syncOffline ? 'bg-light-tertiary' : 'bg-light-primary animate-pulse',
               ]"
             />
             <h2 class="text-sm font-display font-bold text-light-on-surface tracking-wide">
-              Live Sales Feed
+              Riwayat Penjualan
             </h2>
           </div>
           <span class="text-xs font-mono font-semibold text-light-on-surface-variant tabular-nums">
@@ -414,7 +519,7 @@ onUnmounted(() => {
 
       <!-- Footer -->
       <footer class="text-center text-light-on-surface-variant font-body text-xs pb-4">
-        PopUpPOS · Portal Tenant · Pembaruan data real-time
+        PopUpPOS · Portal Tenant · Auto-sync setiap 15 detik
       </footer>
     </div>
   </div>

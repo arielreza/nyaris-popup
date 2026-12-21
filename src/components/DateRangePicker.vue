@@ -1,15 +1,16 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, Check } from 'lucide-vue-next'
+import { getLocalDateString } from '@/lib/date.js'
 
 const props = defineProps({
   start: {
     type: String,
-    default: () => new Date().toISOString().slice(0, 10),
+    default: () => getLocalDateString(),
   },
   end: {
     type: String,
-    default: () => new Date().toISOString().slice(0, 10),
+    default: () => getLocalDateString(),
   },
 })
 
@@ -101,7 +102,7 @@ const calendarDays = computed(() => {
   const daysInMonth = new Date(year, month + 1, 0).getDate()
   const daysInPrevMonth = new Date(year, month, 0).getDate()
 
-  const todayStr = new Date().toISOString().slice(0, 10)
+  const todayStr = getLocalDateString()
   const days = []
 
   // Previous month trailing days
@@ -216,7 +217,7 @@ function handleDateHover(dateStr) {
 }
 
 function selectToday() {
-  const todayStr = new Date().toISOString().slice(0, 10)
+  const todayStr = getLocalDateString()
   emit('update:start', todayStr)
   emit('update:end', todayStr)
   const d = new Date()
@@ -281,30 +282,30 @@ onUnmounted(() => {
 
 <template>
   <div ref="pickerRef" class="relative w-full">
-    <!-- Trigger Button -->
+    <!-- Trigger Button (Market Emerald Light Theme) -->
     <button
       type="button"
       @click="togglePicker"
       :class="[
-        'w-full bg-slate-700 hover:bg-slate-700/80 border text-slate-100 rounded-lg px-3 py-2 text-sm flex items-center justify-between transition-all duration-150 cursor-pointer text-left',
-        isOpen ? 'border-emerald-500 ring-2 ring-emerald-500/20' : 'border-slate-600 hover:border-slate-500',
+        'w-full bg-light-surface-container-lowest hover:bg-light-surface-container-low border text-light-on-surface rounded-md px-3 py-2 text-sm flex items-center justify-between transition-all duration-150 cursor-pointer text-left',
+        isOpen ? 'border-light-primary ring-2 ring-light-primary/20' : 'border-light-outline-variant hover:border-light-primary/60',
       ]"
     >
       <div class="flex items-center gap-2.5 min-w-0">
-        <CalendarIcon class="w-4 h-4 text-emerald-400 shrink-0" />
-        <span class="font-medium text-slate-100 truncate">
+        <CalendarIcon class="w-4 h-4 text-light-primary shrink-0" />
+        <span class="font-medium text-light-on-surface truncate">
           {{ formattedRangeText }}
         </span>
       </div>
 
       <span
-        class="shrink-0 ml-2 bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs px-2 py-0.5 rounded-full font-mono font-medium"
+        class="shrink-0 ml-2 bg-light-secondary-container border border-light-primary/25 text-light-primary text-xs px-2 py-0.5 rounded-full font-mono font-semibold tabular-nums"
       >
         {{ totalDays }} hari
       </span>
     </button>
 
-    <!-- Popover Calendar UI -->
+    <!-- Popover Calendar UI (Market Emerald Light Theme) -->
     <Transition
       enter-active-class="transition duration-150 ease-out"
       enter-from-class="transform scale-95 opacity-0 -translate-y-1"
@@ -315,28 +316,30 @@ onUnmounted(() => {
     >
       <div
         v-if="isOpen"
-        class="absolute left-0 top-full mt-2 z-50 w-72 sm:w-80 bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl p-4 flex flex-col gap-3"
+        class="absolute left-0 top-full mt-2 z-50 w-full min-w-[264px] max-w-[320px] sm:w-80 bg-light-surface-container-lowest border border-light-outline-variant rounded-xl shadow-xl p-4 flex flex-col gap-3"
       >
         <!-- Popover Header: Month / Year Navigation -->
         <div class="flex items-center justify-between">
           <button
             type="button"
             @click="prevMonth"
-            class="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white transition-colors"
+            class="p-1.5 rounded-md hover:bg-light-surface-container-low text-light-on-surface-variant hover:text-light-on-surface transition-colors cursor-pointer"
             title="Bulan sebelumnya"
+            aria-label="Bulan sebelumnya"
           >
             <ChevronLeft class="w-4 h-4" />
           </button>
 
-          <span class="text-sm font-bold text-slate-100 select-none">
+          <span class="text-sm font-display font-bold text-light-on-surface select-none">
             {{ currentMonthYearLabel }}
           </span>
 
           <button
             type="button"
             @click="nextMonth"
-            class="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white transition-colors"
+            class="p-1.5 rounded-md hover:bg-light-surface-container-low text-light-on-surface-variant hover:text-light-on-surface transition-colors cursor-pointer"
             title="Bulan berikutnya"
+            aria-label="Bulan berikutnya"
           >
             <ChevronRight class="w-4 h-4" />
           </button>
@@ -347,7 +350,7 @@ onUnmounted(() => {
           <span
             v-for="d in DAY_HEADERS"
             :key="d"
-            class="text-[11px] font-semibold text-slate-500 uppercase tracking-wider py-1"
+            class="text-[11px] font-label font-semibold text-light-on-surface-variant uppercase tracking-wider py-1"
           >
             {{ d }}
           </span>
@@ -365,7 +368,7 @@ onUnmounted(() => {
             <div
               v-if="isRangeStart(cell.dateStr) || isRangeEnd(cell.dateStr) || isBetween(cell.dateStr)"
               :class="[
-                'absolute inset-y-0.5 bg-emerald-500/20 pointer-events-none',
+                'absolute inset-y-0.5 bg-light-secondary-container/70 pointer-events-none',
                 isRangeStart(cell.dateStr) ? 'left-1/2 right-0' : '',
                 isRangeEnd(cell.dateStr) ? 'left-0 right-1/2' : '',
                 isBetween(cell.dateStr) ? 'left-0 right-0' : '',
@@ -377,20 +380,20 @@ onUnmounted(() => {
               type="button"
               @click="handleDateClick(cell.dateStr)"
               :class="[
-                'relative z-10 w-9 h-8 text-xs font-semibold flex items-center justify-center transition-all duration-150',
+                'relative z-10 w-9 h-8 text-xs font-mono tabular-nums flex items-center justify-center transition-all duration-150 cursor-pointer',
                 isSingleDay(cell.dateStr)
-                  ? 'bg-emerald-500 text-slate-950 font-bold rounded-lg shadow-sm shadow-emerald-500/30 scale-95'
+                  ? 'bg-light-primary text-light-on-primary font-bold rounded-md shadow-sm scale-95'
                   : isRangeStart(cell.dateStr)
-                    ? 'bg-emerald-500 text-slate-950 font-bold rounded-l-lg shadow-sm shadow-emerald-500/30'
+                    ? 'bg-light-primary text-light-on-primary font-bold rounded-l-md shadow-sm'
                     : isRangeEnd(cell.dateStr)
-                      ? 'bg-emerald-500 text-slate-950 font-bold rounded-r-lg shadow-sm shadow-emerald-500/30'
+                      ? 'bg-light-primary text-light-on-primary font-bold rounded-r-md shadow-sm'
                       : isBetween(cell.dateStr)
-                        ? 'text-emerald-300 font-semibold hover:bg-emerald-500/30'
+                        ? 'text-light-primary font-bold hover:bg-light-secondary-container'
                         : cell.isCurrentMonth
-                          ? 'text-slate-200 hover:bg-slate-800 rounded-lg'
-                          : 'text-slate-600 hover:bg-slate-800/40 rounded-lg',
+                          ? 'text-light-on-surface font-medium hover:bg-light-surface-container-low rounded-md'
+                          : 'text-light-on-surface-variant/40 hover:bg-light-surface-container-low/60 rounded-md',
                 cell.isToday && !isSingleDay(cell.dateStr) && !isRangeStart(cell.dateStr) && !isRangeEnd(cell.dateStr) && !isBetween(cell.dateStr)
-                  ? 'border border-emerald-500/50 text-emerald-400 font-bold'
+                  ? 'border border-light-primary text-light-primary font-bold'
                   : '',
               ]"
             >
@@ -400,11 +403,11 @@ onUnmounted(() => {
         </div>
 
         <!-- Footer Actions -->
-        <div class="pt-2 border-t border-slate-800 flex items-center justify-between gap-2">
+        <div class="pt-2 border-t border-light-outline-variant flex items-center justify-between gap-2">
           <button
             type="button"
             @click="selectToday"
-            class="text-xs text-slate-400 hover:text-emerald-400 px-2.5 py-1 rounded-lg hover:bg-slate-800 font-medium transition-colors"
+            class="text-xs font-label text-light-on-surface-variant hover:text-light-primary px-2.5 py-1 rounded-md hover:bg-light-surface-container-low font-semibold transition-colors cursor-pointer"
           >
             Hari Ini
           </button>
@@ -412,7 +415,7 @@ onUnmounted(() => {
           <button
             type="button"
             @click="closePicker"
-            class="flex items-center gap-1 bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold px-3 py-1.5 rounded-lg transition-colors shadow-sm"
+            class="flex items-center gap-1 bg-light-primary hover:bg-light-primary-container text-light-on-primary text-xs font-label font-bold px-3 py-1.5 rounded-md transition-colors shadow-sm cursor-pointer"
           >
             <Check class="w-3.5 h-3.5" />
             Selesai

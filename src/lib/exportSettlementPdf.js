@@ -1,6 +1,7 @@
 import jsPDF from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import { formatRupiah } from '@/lib/currency.js'
+import { getLocalDateString } from '@/lib/date.js'
 
 /**
  * Sanitize strings for safe file naming
@@ -115,16 +116,18 @@ export function generateEventSettlementPdf({ event, summary, tenantRows = [], pa
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(9)
   doc.setTextColor(15, 23, 42)
-  doc.text(`Event: ${eventName}`, 18, 30.5)
+  const eventTitleLines = doc.splitTextToSize(`Event: ${eventName}`, 92)
+  doc.text(eventTitleLines[0] || `Event: ${eventName}`, 18, 30.5)
 
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(8)
   doc.setTextColor(71, 85, 105) // slate-600
-  doc.text(`Lokasi / Venue: ${venueName}`, 18, 36)
-  doc.text(`Skema Bagi Hasil: Venue ${defaultVenue}% • EO ${defaultOrg}% (Total Potongan: ${defaultVenue + defaultOrg}%)`, 18, 41)
+  const venueLines = doc.splitTextToSize(`Lokasi / Venue: ${venueName}`, 92)
+  doc.text(venueLines[0] || `Lokasi / Venue: ${venueName}`, 18, 36)
+  doc.text(`Skema Bagi Hasil: Venue ${defaultVenue}% • Organizer ${defaultOrg}% (Total Potongan: ${defaultVenue + defaultOrg}%)`, 18, 41)
 
-  doc.text(`Tanggal Event: ${eventDates}`, 115, 30.5)
-  doc.text(`Dicetak pada: ${printedAt}`, 115, 36)
+  doc.text(`Tanggal Event: ${eventDates}`, 115, 30.5, { maxWidth: 78 })
+  doc.text(`Dicetak pada: ${printedAt}`, 115, 36, { maxWidth: 78 })
 
   // ── Financial Summary Grid (4 Cards + Payment Methods) ──
   const startSummaryY = 48
@@ -233,7 +236,7 @@ export function generateEventSettlementPdf({ event, summary, tenantRows = [], pa
       r.booth_number || '—',
       r.name || 'Unnamed',
       r.category || '—',
-      r.bank_info || '—',
+      r.bankDisplay || r.bank_info || '—',
       formatRupiah(r.gross || 0),
       venueText,
       orgText,
@@ -316,9 +319,9 @@ export function generateEventSettlementPdf({ event, summary, tenantRows = [], pa
   // Apply page numbers & footer to all pages
   applyPageFooters(doc)
 
-  // Save PDF
+  // Save PDF (local timezone date)
   const eventSlug = slugify(eventName)
-  const dateStr = new Date().toISOString().slice(0, 10)
+  const dateStr = getLocalDateString()
   doc.save(`Settlement_${eventSlug}_${dateStr}.pdf`)
 }
 
@@ -345,7 +348,7 @@ export function generateTenantSettlementPdf({ event, tenantRow, tenantItems = []
   const tenantName = tenantRow?.name || 'Tenant'
   const boothNumber = tenantRow?.booth_number || '—'
   const category = tenantRow?.category || '—'
-  const bankInfo = tenantRow?.bank_info || '—'
+  const bankInfo = tenantRow?.bankDisplay || tenantRow?.bank_info || '—'
   const payoutStatus = tenantRow?.payout_status || 'PENDING'
 
   const gross = Number(tenantRow?.gross || 0)
@@ -385,7 +388,21 @@ export function generateTenantSettlementPdf({ event, tenantRow, tenantItems = []
   const cardY = 32
   const leftCardWidth = 88
   const rightCardWidth = 91
-  const cardH = 43
+
+  // Pre-calculate wrapped lines inside left card to prevent text overflow into right card
+  const leftTextMaxW = leftCardWidth - 8 // 80mm
+  const leftValueMaxW = leftCardWidth - 38 // x=48 to x=98 (50mm)
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(12.5)
+  const tenantNameLines = doc.splitTextToSize(tenantName, leftTextMaxW).slice(0, 2)
+  const nameExtraH = (tenantNameLines.length - 1) * 5
+
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(8.5)
+  const bankLines = doc.splitTextToSize(bankInfo, leftValueMaxW).slice(0, 3)
+  const bankExtraH = (bankLines.length - 1) * 3.8
+
+  const cardH = Math.max(43, 43 + nameExtraH + bankExtraH)
 
   // Left Card: Tenant Profile
   doc.setFillColor(248, 250, 252) // slate-50
@@ -400,39 +417,43 @@ export function generateTenantSettlementPdf({ event, tenantRow, tenantItems = []
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(12.5)
   doc.setTextColor(15, 23, 42)
-  doc.text(tenantName, 18, cardY + 13)
+  doc.text(tenantNameLines, 18, cardY + 13)
 
+  const boothY = cardY + 19 + nameExtraH
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(8.5)
   doc.setTextColor(71, 85, 105)
-  doc.text('Booth:', 18, cardY + 19)
+  doc.text('Booth:', 18, boothY)
   doc.setFont('helvetica', 'bold')
   doc.setTextColor(15, 23, 42)
-  doc.text(boothNumber, 48, cardY + 19)
+  doc.text(String(boothNumber), 48, boothY, { maxWidth: leftValueMaxW })
 
+  const catY = boothY + 6
   doc.setFont('helvetica', 'normal')
   doc.setTextColor(71, 85, 105)
-  doc.text('Kategori:', 18, cardY + 25)
+  doc.text('Kategori:', 18, catY)
   doc.setTextColor(15, 23, 42)
-  doc.text(category, 48, cardY + 25)
+  doc.text(String(category), 48, catY, { maxWidth: leftValueMaxW })
 
+  const bankY = catY + 6
   doc.setTextColor(71, 85, 105)
-  doc.text('Rekening / Bank:', 18, cardY + 31)
+  doc.text('Rekening / Bank:', 18, bankY)
   doc.setFont('helvetica', 'bold')
   doc.setTextColor(15, 23, 42)
-  doc.text(bankInfo, 48, cardY + 31)
+  doc.text(bankLines, 48, bankY)
 
+  const statusY = bankY + 6 + bankExtraH
   doc.setFont('helvetica', 'normal')
   doc.setTextColor(71, 85, 105)
-  doc.text('Status Payout:', 18, cardY + 37)
+  doc.text('Status Payout:', 18, statusY)
   if (payoutStatus === 'SETTLED') {
     doc.setFont('helvetica', 'bold')
     doc.setTextColor(4, 120, 87) // emerald-700
-    doc.text('SETTLED (Lunas / Ditransfer)', 48, cardY + 37)
+    doc.text('SETTLED (Lunas / Ditransfer)', 48, statusY, { maxWidth: leftValueMaxW })
   } else {
     doc.setFont('helvetica', 'bold')
     doc.setTextColor(180, 83, 9) // amber-700
-    doc.text('PENDING (Menunggu Transfer)', 48, cardY + 37)
+    doc.text('PENDING (Menunggu Transfer)', 48, statusY, { maxWidth: leftValueMaxW })
   }
 
   // Right Card: Financial Breakdown & Net Payout (Combined Total Cut only)
