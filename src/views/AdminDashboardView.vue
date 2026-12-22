@@ -1553,8 +1553,12 @@ const assignBoothNumber = ref('')
 const assigningToActiveEvent = ref(false)
 const assignMasterError = ref('')
 
+const assignableEvents = computed(() => {
+  return events.value.filter(isEventActiveItem)
+})
+
 const assignTargetEvent = computed(() => {
-  return events.value.find((e) => e.id === assignTargetEventId.value) || null
+  return assignableEvents.value.find((e) => e.id === assignTargetEventId.value) || null
 })
 
 const isBrandAlreadyInTargetEvent = computed(() => {
@@ -1578,7 +1582,10 @@ const isBrandAlreadyInTargetEvent = computed(() => {
 
 function openAssignSingleMasterModal(mt) {
   targetMasterTenant.value = mt
-  assignTargetEventId.value = selectedEventId.value || events.value[0]?.id || ''
+  const selectedIsActive = selectedEventId.value && assignableEvents.value.some((e) => e.id === selectedEventId.value)
+  assignTargetEventId.value = selectedIsActive
+    ? selectedEventId.value
+    : (assignableEvents.value[0]?.id || '')
   assignBoothNumber.value = ''
   assignMasterError.value = ''
   assigningMasterModal.value = true
@@ -1587,6 +1594,15 @@ function openAssignSingleMasterModal(mt) {
 async function confirmAssignMasterToActiveEvent() {
   if (!targetMasterTenant.value || !assignTargetEventId.value) return
   assignMasterError.value = ''
+
+  // 0. Ensure target event is still ACTIVE
+  const targetEv = events.value.find((e) => e.id === assignTargetEventId.value)
+  if (!targetEv || !isEventActiveItem(targetEv)) {
+    const errorMsg = 'Event terpilih sudah berstatus COMPLETED dan tidak dapat ditugaskan brand baru.'
+    assignMasterError.value = errorMsg
+    showToast('error', errorMsg)
+    return
+  }
 
   // 1. Anti-duplicate brand check in target event
   if (isBrandAlreadyInTargetEvent.value) {
@@ -1616,7 +1632,6 @@ async function confirmAssignMasterToActiveEvent() {
 
   assigningToActiveEvent.value = true
 
-  const targetEv = assignTargetEvent.value
   const venueShare = Number(targetEv?.venue_share_percent ?? 10)
   const orgShare = Number(targetEv?.organizer_share_percent ?? 0)
   const totalShare = venueShare + orgShare
@@ -4225,14 +4240,27 @@ async function copyTenantWaSummary(row) {
                 <div class="relative">
                   <select
                     v-model="assignTargetEventId"
-                    class="w-full bg-light-surface-container-low border border-light-outline-variant text-light-on-surface rounded-md px-3 py-2.5 font-body text-body-md appearance-none focus:border-light-primary focus:ring-2 focus:ring-light-primary focus:outline-none pr-8 cursor-pointer"
+                    :disabled="assignableEvents.length === 0"
+                    class="w-full bg-light-surface-container-low border border-light-outline-variant text-light-on-surface rounded-md px-3 py-2.5 font-body text-body-md appearance-none focus:border-light-primary focus:ring-2 focus:ring-light-primary focus:outline-none pr-8 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    <option v-for="ev in events" :key="ev.id" :value="ev.id">
+                    <option v-if="assignableEvents.length === 0" value="">
+                      Tidak ada event aktif tersedia
+                    </option>
+                    <option v-for="ev in assignableEvents" :key="ev.id" :value="ev.id">
                       {{ ev.name }} ({{ ev.venue || 'No Venue' }})
                     </option>
                   </select>
                   <ChevronDown class="w-4 h-4 absolute right-3 top-1/2 -translate-y-1/2 text-light-on-surface-variant pointer-events-none" />
                 </div>
+              </div>
+
+              <!-- Empty state when no ACTIVE events exist -->
+              <div
+                v-if="assignableEvents.length === 0"
+                class="flex items-start gap-2.5 p-3 rounded-md bg-amber-500/10 border border-amber-500/30 text-amber-800 text-xs font-body"
+              >
+                <AlertCircle class="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
+                <span>Belum ada event berstatus <strong>ACTIVE</strong>. Buat atau aktifkan event terlebih dahulu di menu Kelola Event &amp; Booth.</span>
               </div>
 
               <!-- Target Event Revenue Split & Details -->
@@ -4261,8 +4289,9 @@ async function copyTenantWaSummary(row) {
                 <input
                   v-model="assignBoothNumber"
                   type="text"
+                  :disabled="assignableEvents.length === 0"
                   placeholder="e.g. A-08"
-                  class="w-full bg-light-surface-container-low border border-light-outline-variant text-light-on-surface rounded-md px-3 py-2 font-body text-body-md focus:border-light-primary focus:ring-2 focus:ring-light-primary focus:outline-none placeholder:text-light-on-surface-variant"
+                  class="w-full bg-light-surface-container-low border border-light-outline-variant text-light-on-surface rounded-md px-3 py-2 font-body text-body-md focus:border-light-primary focus:ring-2 focus:ring-light-primary focus:outline-none placeholder:text-light-on-surface-variant disabled:opacity-50 disabled:cursor-not-allowed"
                 />
               </div>
             </div>
@@ -4281,13 +4310,13 @@ async function copyTenantWaSummary(row) {
               </button>
               <button
                 @click="confirmAssignMasterToActiveEvent"
-                :disabled="assigningToActiveEvent || isBrandAlreadyInTargetEvent || !assignTargetEventId"
+                :disabled="assignableEvents.length === 0 || assigningToActiveEvent || isBrandAlreadyInTargetEvent || !assignTargetEventId"
                 type="button"
                 class="inline-flex items-center gap-2 bg-light-primary hover:bg-light-primary-container disabled:opacity-50 disabled:cursor-not-allowed text-light-on-primary px-5 py-2 rounded-md font-label text-label-md font-bold transition-colors cursor-pointer"
               >
                 <Loader2 v-if="assigningToActiveEvent" class="w-4 h-4 animate-spin" />
                 <Check v-else class="w-4 h-4" />
-                <span>{{ isBrandAlreadyInTargetEvent ? 'Sudah Terdaftar' : 'Tugaskan Sekarang' }}</span>
+                <span>{{ assignableEvents.length === 0 ? 'Tidak Ada Event Aktif' : (isBrandAlreadyInTargetEvent ? 'Sudah Terdaftar' : 'Tugaskan Sekarang') }}</span>
               </button>
             </div>
           </div>
