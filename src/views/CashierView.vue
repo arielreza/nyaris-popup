@@ -970,7 +970,7 @@ const loadingTenants = ref(false)
 const loadingTransactions = ref(false)
 const processingPayment = ref(false)
 let checkoutInFlight = false
-let loadedEventId = ''
+let loadedEventId = null
 let realtimeDebounceTimer = null
 
 const events = ref([])
@@ -980,19 +980,9 @@ const recentTransactions = ref([])
 
 watch(globalEvents, async (all) => {
   if (all && all.length > 0) {
-    events.value = all.filter(isEventActive)
-    if (globalEventId.value && events.value.some((e) => e.id === globalEventId.value)) {
-      if (selectedEventId.value !== globalEventId.value) {
-        selectedEventId.value = globalEventId.value
-        await onEventChange()
-      }
-    } else if (events.value.length > 0 && (!selectedEventId.value || !events.value.some((e) => e.id === selectedEventId.value))) {
-      selectedEventId.value = events.value[0].id
-      setGlobalEventId(events.value[0].id)
-      await onEventChange()
-    }
+    await syncActiveEventFromGlobal(all)
   }
-}, { immediate: true })
+})
 
 watch(globalEventId, async (newId) => {
   if (newId && newId !== selectedEventId.value) {
@@ -1470,28 +1460,35 @@ function showSuccess(msg) {
 
 // ─── Data Fetching ────────────────────────────────────────────────────────────
 
+async function syncActiveEventFromGlobal(allEvents) {
+  const activeList = (allEvents || []).filter(isEventActive)
+  events.value = activeList
+
+  if (activeList.length === 0) {
+    selectedEventId.value = ''
+    loadedEventId = null
+    setGlobalEventId('')
+    tenants.value = []
+    recentTransactions.value = []
+    clearCart()
+    return
+  }
+
+  const targetId = (globalEventId.value && activeList.some((e) => e.id === globalEventId.value))
+    ? globalEventId.value
+    : activeList[0].id
+
+  selectedEventId.value = targetId
+  if (globalEventId.value !== targetId) {
+    setGlobalEventId(targetId)
+  }
+  await onEventChange()
+}
+
 async function fetchEvents() {
   try {
     const data = await fetchGlobalEvents()
-    // Filter to only ACTIVE events (exclude COMPLETED)
-    events.value = (data || []).filter(isEventActive)
-
-    // Auto-select the first active event or maintain current if still active
-    const globalMatch = globalEventId.value && events.value.find((e) => e.id === globalEventId.value)
-    if (globalMatch) {
-      selectedEventId.value = globalMatch.id
-      await onEventChange()
-    } else if (events.value.length > 0) {
-      selectedEventId.value = events.value[0].id
-      setGlobalEventId(events.value[0].id)
-      await onEventChange()
-    } else {
-      selectedEventId.value = ''
-      loadedEventId = ''
-      setGlobalEventId('')
-      tenants.value = []
-      clearCart()
-    }
+    await syncActiveEventFromGlobal(data)
   } catch (err) {
     showError('Gagal memuat events: ' + err.message)
   }
@@ -1798,12 +1795,16 @@ function formatDate(isoString) {
 // ─── Lifecycle ────────────────────────────────────────────────────────────────
 
 onMounted(async () => {
-  if (globalEvents.value.length === 0) {
+  loadedEventId = null
+  if (globalEvents.value.length > 0) {
+    await syncActiveEventFromGlobal(globalEvents.value)
+  } else {
     await fetchEvents()
   }
 })
 
 onUnmounted(() => {
+  loadedEventId = null
   cleanupRealtime()
 })
 </script>

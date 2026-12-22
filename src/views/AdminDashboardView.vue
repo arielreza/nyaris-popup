@@ -109,12 +109,10 @@ async function verifyPin() {
       isUnlocked.value = true
       pinError.value = ''
       enteredPin.value = ''
+      syncSelectedEventFromGlobal()
       await Promise.all([fetchEvents(), fetchMasterTenants()])
       subscribeMasterRealtime()
-      if (events.value.length && !selectedEventId.value) {
-        const match = globalEventId.value && events.value.find((e) => e.id === globalEventId.value)
-        selectedEventId.value = match ? match.id : events.value[0].id
-      }
+      syncSelectedEventFromGlobal()
     } else {
       triggerPinError('PIN salah, coba lagi')
     }
@@ -130,6 +128,10 @@ function lockAdmin() {
   isUnlocked.value = false
   enteredPin.value = ''
   pinError.value = ''
+  selectedEventId.value = null
+  tenants.value = []
+  transactionItems.value = []
+  transactions.value = []
   if (realtimeDebounceTimer) {
     clearTimeout(realtimeDebounceTimer)
     realtimeDebounceTimer = null
@@ -201,13 +203,37 @@ watch(activeTab, async () => {
 const events = ref([])
 const selectedEventId = ref(null)
 
+function isEventActiveItem(ev) {
+  if (!ev) return false
+  const isCompleted = (ev.status || '').toUpperCase() === 'COMPLETED'
+  const isActive = ev.status ? ev.status.toUpperCase() === 'ACTIVE' : ev.is_active !== false
+  return isActive && !isCompleted
+}
+
+function syncSelectedEventFromGlobal() {
+  if (!isUnlocked.value) return
+  if (globalEvents.value.length > 0 && events.value.length === 0) {
+    events.value = globalEvents.value
+  }
+  if (!events.value.length) return
+
+  const hasValidSelection = selectedEventId.value && events.value.some((e) => e.id === selectedEventId.value)
+  if (hasValidSelection) return
+
+  const globalMatch = globalEventId.value && events.value.find((e) => e.id === globalEventId.value)
+  const fallbackActive = events.value.find(isEventActiveItem) || events.value[0]
+  selectedEventId.value = globalMatch ? globalMatch.id : fallbackActive.id
+}
+
 watch(globalEvents, (newEvents) => {
   if (newEvents && newEvents.length > 0) {
     events.value = newEvents
+    syncSelectedEventFromGlobal()
   }
 }, { immediate: true })
 
 watch(globalEventId, (newId) => {
+  if (!isUnlocked.value) return
   if (newId && newId !== selectedEventId.value && events.value.some((e) => e.id === newId)) {
     selectedEventId.value = newId
   }
@@ -515,6 +541,7 @@ function subscribeRealtime(eventId) {
 // ─── Watch selected event ─────────────────────────────────────────────────────
 
 watch(selectedEventId, (id) => {
+  if (!isUnlocked.value) return
   const reqSeq = ++eventLoadSeq
   if (id && id !== globalEventId.value) {
     setGlobalEventId(id)
@@ -532,12 +559,11 @@ onMounted(async () => {
   const sessionUnlocked = sessionStorage.getItem('popuppos_admin_unlocked') === 'true'
   if (sessionUnlocked) {
     isUnlocked.value = true
+    // Immediately sync from global useEvents state on SPA navigation so overview/lineup renders without blank flash
+    syncSelectedEventFromGlobal()
     await Promise.all([fetchEvents(), fetchMasterTenants()])
     subscribeMasterRealtime()
-    if (events.value.length) {
-      const match = globalEventId.value && events.value.find((e) => e.id === globalEventId.value)
-      selectedEventId.value = match ? match.id : events.value[0].id
-    }
+    syncSelectedEventFromGlobal()
   }
   window.addEventListener('keydown', handleKeydown)
   window.addEventListener('lock-admin', lockAdmin)
