@@ -273,6 +273,19 @@ const newEventTenantTakeHome = computed(() => {
   return Math.max(0, 100 - newEventTotalCut.value)
 })
 
+const thousandFormatter = new Intl.NumberFormat('id-ID')
+function formatThousandId(val) {
+  const num = Number(val)
+  if (!Number.isFinite(num) || num <= 0) return '0'
+  return thousandFormatter.format(Math.floor(num))
+}
+function onRegistrationFeeInput(event, targetForm) {
+  const digits = String(event.target.value || '').replace(/\D/g, '')
+  const num = digits ? Number(digits) : 0
+  targetForm.registration_fee = num
+  event.target.value = formatThousandId(num)
+}
+
 const todayStr = getLocalDateString()
 const eventStartDate = ref(todayStr)
 const eventEndDate = ref(todayStr)
@@ -2795,10 +2808,10 @@ async function copyTenantWaSummary(row) {
               <div class="space-y-1">
                 <label class="text-xs font-label font-semibold text-light-on-surface-variant">Biaya Registrasi / Commitment Fee (Rp)</label>
                 <input
-                  v-model.number="newEvent.registration_fee"
-                  type="number"
-                  min="0"
-                  step="5000"
+                  :value="formatThousandId(newEvent.registration_fee)"
+                  @input="onRegistrationFeeInput($event, newEvent)"
+                  type="text"
+                  inputmode="numeric"
                   placeholder="0"
                   class="w-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-light-primary focus:border-light-primary tabular-nums font-mono"
                 />
@@ -2930,10 +2943,10 @@ async function copyTenantWaSummary(row) {
               <div class="space-y-1">
                 <label class="text-xs font-label font-semibold text-light-on-surface-variant">Biaya Registrasi / Commitment Fee (Rp)</label>
                 <input
-                  v-model.number="editEventForm.registration_fee"
-                  type="number"
-                  min="0"
-                  step="5000"
+                  :value="formatThousandId(editEventForm.registration_fee)"
+                  @input="onRegistrationFeeInput($event, editEventForm)"
+                  type="text"
+                  inputmode="numeric"
                   placeholder="0"
                   class="w-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-light-primary tabular-nums font-mono"
                 />
