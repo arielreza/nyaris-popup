@@ -715,19 +715,25 @@ onMounted(() => {
 
           <div
             v-if="tncOpen"
-            class="px-4 pb-4 pt-2 border-t border-light-outline-variant bg-light-surface-container-lowest text-xs text-light-on-surface-variant font-body leading-relaxed"
+            class="px-4 pb-4 pt-3 border-t border-light-outline-variant bg-light-surface-container-lowest text-xs text-light-on-surface-variant font-body leading-relaxed"
           >
-            <div
-              v-if="selectedEvent.tnc_text && selectedEvent.tnc_text.trim()"
-              class="whitespace-pre-line text-light-on-surface"
-            >
-              {{ selectedEvent.tnc_text.trim() }}
-            </div>
-            <ul v-else class="list-disc pl-4 space-y-1.5 text-light-on-surface">
+            <ul class="list-disc pl-4 space-y-1.5 text-light-on-surface">
               <li v-for="(pt, idx) in DEFAULT_TNC_POINTS" :key="idx">
                 {{ pt }}
               </li>
             </ul>
+
+            <div
+              v-if="selectedEvent.tnc_text?.trim()"
+              class="mt-3 pt-3 border-t border-light-outline-variant space-y-1.5"
+            >
+              <p class="font-label text-[11px] font-bold uppercase tracking-wider text-light-on-surface-variant">
+                Ketentuan Tambahan Event:
+              </p>
+              <div class="whitespace-pre-line text-light-on-surface">
+                {{ selectedEvent.tnc_text.trim() }}
+              </div>
+            </div>
           </div>
         </div>
 
