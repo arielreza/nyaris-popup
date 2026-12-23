@@ -10,10 +10,19 @@ const { fetchEvents } = useEvents()
 const route = useRoute()
 
 const showNav = computed(() => {
-  // Show navigation only for authenticated POS & Admin views, hide on Login & Tenant Portal
+  // Show navigation only for authenticated POS & Admin views, hide on Login, Tenant Portal & Public Apply
   if (!isAuthenticated.value) return false
-  if (route.name === 'Login' || route.name === 'TenantPortal') return false
-  if (route.path.startsWith('/tenant/')) return false
+  if (
+    route.name === 'Login' ||
+    route.name === 'TenantPortal' ||
+    route.name === 'TenantApply' ||
+    route.name === 'TenantApplyEvent'
+  ) {
+    return false
+  }
+  if (route.path.startsWith('/tenant/') || route.path === '/apply' || route.path.startsWith('/apply/')) {
+    return false
+  }
   return true
 })
 

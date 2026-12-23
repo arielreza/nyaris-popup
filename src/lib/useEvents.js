@@ -6,6 +6,7 @@ const events = ref([])
 const activeEvent = ref(null)
 const selectedEventId = ref(sessionStorage.getItem('popuppos_selected_event_id') || '')
 const loadingEvents = ref(false)
+const pendingApplicationsCount = ref(0)
 
 function isEventActive(e) {
   if (!e) return false
@@ -155,14 +156,42 @@ export function useEvents() {
     }
   }
 
+  /**
+   * Fetch pending tenant applications count for a given event (for sidebar badge).
+   * Fails silently if table hasn't been migrated yet.
+   * @param {string} eventId
+   */
+  async function fetchPendingApplicationsCount(eventId = selectedEventId.value) {
+    if (!eventId) {
+      pendingApplicationsCount.value = 0
+      return 0
+    }
+    try {
+      const { count, error } = await supabase
+        .from('tenant_applications')
+        .select('id', { count: 'exact', head: true })
+        .eq('event_id', eventId)
+        .eq('status', 'PENDING')
+      if (!error) {
+        pendingApplicationsCount.value = count || 0
+        return pendingApplicationsCount.value
+      }
+    } catch (_err) {
+      // Ignore quietly if migration hasn't run yet
+    }
+    return pendingApplicationsCount.value
+  }
+
   return {
     events,
     activeEvent,
     selectedEventId,
     loadingEvents,
+    pendingApplicationsCount,
     setActiveEvent,
     selectEventId,
     fetchEvents,
+    fetchPendingApplicationsCount,
     syncEvents,
     createEvent,
     updateEvent,

@@ -25,6 +25,16 @@ const routes = [
     component: () => import('@/views/TenantPortalView.vue'),
   },
   {
+    path: '/apply',
+    name: 'TenantApply',
+    component: () => import('@/views/TenantApplyView.vue'),
+  },
+  {
+    path: '/apply/:eventId',
+    name: 'TenantApplyEvent',
+    component: () => import('@/views/TenantApplyView.vue'),
+  },
+  {
     path: '/:pathMatch(.*)*',
     redirect: '/',
   },
@@ -36,8 +46,16 @@ const router = createRouter({
 })
 
 router.beforeEach(async (to, from, next) => {
-  // Public routes: Tenant Portal & Login
-  if (to.name === 'TenantPortal' || to.name === 'Login' || to.path.startsWith('/tenant/')) {
+  // Public routes: Tenant Portal, Public Tenant Application & Login
+  if (
+    to.name === 'TenantPortal' ||
+    to.name === 'TenantApply' ||
+    to.name === 'TenantApplyEvent' ||
+    to.name === 'Login' ||
+    to.path.startsWith('/tenant/') ||
+    to.path === '/apply' ||
+    to.path.startsWith('/apply/')
+  ) {
     if (to.name === 'Login') {
       const { data } = await supabase.auth.getSession()
       if (data?.session) {

@@ -7,7 +7,16 @@ import { useEvents } from '@/lib/useEvents.js'
 const route = useRoute()
 const router = useRouter()
 const { signOut, user } = useAuth()
-const { events, activeEvent, selectedEventId, selectEventId, isEventActive, fetchEvents } = useEvents()
+const {
+  events,
+  activeEvent,
+  selectedEventId,
+  selectEventId,
+  isEventActive,
+  fetchEvents,
+  pendingApplicationsCount,
+  fetchPendingApplicationsCount,
+} = useEvents()
 
 const isCashier = computed(() => route.path === '/')
 
@@ -32,6 +41,14 @@ onMounted(async () => {
     await fetchEvents()
   }
 })
+
+watch(
+  selectedEventId,
+  (newId) => {
+    fetchPendingApplicationsCount(newId)
+  },
+  { immediate: true }
+)
 
 // Auto-fallback: if cashier view has a COMPLETED/inactive event selected or empty, fallback safely
 watch(
@@ -181,7 +198,34 @@ const userInitial = computed(() => {
             <span class="font-label text-label-md">Kelola Event &amp; Booth</span>
           </router-link>
 
-          <!-- 4. Database Brand -->
+          <!-- 4. Pendaftaran Tenant -->
+          <router-link
+            to="/admin?tab=applications"
+            :class="isNavActive('applications')
+              ? 'bg-light-primary text-light-on-primary font-bold shadow-sm'
+              : 'text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container-low font-medium'"
+            class="flex items-center justify-between gap-gutter-sm px-gutter-sm py-gutter-md rounded-md font-label text-label-md transition-colors duration-state-change"
+          >
+            <div class="flex items-center gap-gutter-sm min-w-0">
+              <span
+                class="material-symbols-outlined text-[18px] shrink-0"
+                :style="isNavActive('applications') ? 'font-variation-settings: \'FILL\' 1;' : ''"
+                aria-hidden="true"
+              >how_to_reg</span>
+              <span class="font-label text-label-md truncate">Pendaftaran Tenant</span>
+            </div>
+            <span
+              v-if="pendingApplicationsCount > 0"
+              :class="isNavActive('applications')
+                ? 'bg-white/25 text-white'
+                : 'bg-amber-100 text-warning-dark border border-amber-300'"
+              class="shrink-0 min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-mono font-bold tabular-nums inline-flex items-center justify-center"
+            >
+              {{ pendingApplicationsCount > 99 ? '99+' : pendingApplicationsCount }}
+            </span>
+          </router-link>
+
+          <!-- 5. Database Brand -->
           <router-link
             to="/admin?tab=master"
             :class="isNavActive('master')
@@ -240,7 +284,7 @@ const userInitial = computed(() => {
     <!-- Bottom Navigation Mobile (< 1024px) -->
     <nav
       aria-label="Navigasi bawah"
-      class="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-light-surface-container-lowest border-t border-light-outline-variant h-[72px] px-2 grid grid-cols-4 items-center select-none shadow-lg"
+      class="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-light-surface-container-lowest border-t border-light-outline-variant h-[72px] px-1 grid grid-cols-5 items-center select-none shadow-lg"
       style="padding-bottom: env(safe-area-inset-bottom, 0px);"
     >
       <!-- 1. Kasir -->
@@ -288,7 +332,30 @@ const userInitial = computed(() => {
         <span class="font-label text-label-sm leading-none" :class="{ 'font-bold': isNavActive('lineup') }">Event</span>
       </router-link>
 
-      <!-- 4. Brand -->
+      <!-- 4. Daftar / Kurasi -->
+      <router-link
+        to="/admin?tab=applications"
+        :aria-current="isNavActive('applications') ? 'page' : undefined"
+        :class="isNavActive('applications') ? 'text-light-primary' : 'text-light-on-surface-variant hover:text-light-on-surface'"
+        class="relative flex flex-col items-center justify-center gap-1 py-1 rounded-sm transition-colors touch-manipulation"
+      >
+        <div class="relative inline-flex">
+          <span
+            class="material-symbols-outlined text-[22px]"
+            :style="isNavActive('applications') ? 'font-variation-settings: \'FILL\' 1;' : ''"
+            aria-hidden="true"
+          >how_to_reg</span>
+          <span
+            v-if="pendingApplicationsCount > 0"
+            class="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-warning-dark text-white text-[9px] font-mono font-bold tabular-nums flex items-center justify-center"
+          >
+            {{ pendingApplicationsCount > 9 ? '9+' : pendingApplicationsCount }}
+          </span>
+        </div>
+        <span class="font-label text-label-sm leading-none" :class="{ 'font-bold': isNavActive('applications') }">Daftar</span>
+      </router-link>
+
+      <!-- 5. Brand -->
       <router-link
         to="/admin?tab=master"
         :aria-current="isNavActive('master') ? 'page' : undefined"

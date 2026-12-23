@@ -30,6 +30,7 @@ import { useEvents } from '@/lib/useEvents.js'
 import { formatRupiah } from '@/lib/currency.js'
 import { getLocalDateString } from '@/lib/date.js'
 import DateRangePicker from '@/components/DateRangePicker.vue'
+import AdminApplicationsTab from '@/components/AdminApplicationsTab.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -39,6 +40,8 @@ const {
   fetchEvents: fetchGlobalEvents,
   selectedEventId: globalEventId,
   selectEventId: setGlobalEventId,
+  pendingApplicationsCount,
+  fetchPendingApplicationsCount,
 } = useEvents()
 
 async function handleLogout() {
@@ -163,15 +166,15 @@ function handleKeydown(e) {
 // ─── State ────────────────────────────────────────────────────────────────────
 
 const activeTab = ref(
-  (route.query.tab && ['overview', 'lineup', 'master'].includes(String(route.query.tab).toLowerCase()))
+  (route.query.tab && ['overview', 'lineup', 'master', 'applications'].includes(String(route.query.tab).toLowerCase()))
     ? String(route.query.tab).toLowerCase()
     : 'overview'
-) // 'overview' | 'lineup' | 'master'
+) // 'overview' | 'lineup' | 'master' | 'applications'
 
 watch(
   () => route.query.tab,
   (newTab) => {
-    if (newTab && ['overview', 'lineup', 'master'].includes(String(newTab).toLowerCase())) {
+    if (newTab && ['overview', 'lineup', 'master', 'applications'].includes(String(newTab).toLowerCase())) {
       activeTab.value = String(newTab).toLowerCase()
     }
   }
@@ -548,6 +551,7 @@ watch(selectedEventId, (id) => {
   }
   fetchTenants(id, reqSeq)
   fetchTransactionItems(id, reqSeq)
+  fetchPendingApplicationsCount(id)
   subscribeRealtime(id)
   showEditEventForm.value = false
   closeEditTenantModal()
@@ -1858,6 +1862,18 @@ async function confirmAssignMastersToLineup() {
   }
 }
 
+async function handleApplicationApproved() {
+  if (selectedEventId.value) {
+    await Promise.all([
+      fetchTenants(selectedEventId.value, eventLoadSeq),
+      fetchMasterTenants(),
+      fetchPendingApplicationsCount(selectedEventId.value),
+    ])
+  } else {
+    await fetchMasterTenants()
+  }
+}
+
 // ─── PDF Settlement Export (Dynamic Import for Code Splitting) ───────────────
 
 async function exportAllPdf() {
@@ -2084,7 +2100,7 @@ async function copyTenantWaSummary(row) {
       </div>
       <div class="flex items-center gap-1.5 shrink-0">
         <button
-          v-if="activeTab === 'lineup'"
+          v-if="activeTab === 'lineup' || activeTab === 'applications'"
           @click="lockAdmin"
           type="button"
           title="Kunci sesi Admin"
@@ -3638,6 +3654,20 @@ async function copyTenantWaSummary(row) {
           </section>
         </div>
       </div>
+
+      <!-- ════════════════════════════════════════════════════════════════
+           TAB 4: TENANT APPLICATIONS & CURATION
+      ═════════════════════════════════════════════════════════════════ -->
+      <AdminApplicationsTab
+        v-else-if="activeTab === 'applications'"
+        :selected-event="selectedEvent"
+        :selected-event-id="selectedEventId"
+        :events="events"
+        :show-toast="showToast"
+        @approved="handleApplicationApproved"
+        @pending-count-change="(count) => { pendingApplicationsCount = count }"
+        @select-event="(id) => { selectedEventId = id }"
+      />
     </main>
 <!-- ── Edit Tenant Modal ─────────────────────────────────────────── -->
     <Transition name="modal">
