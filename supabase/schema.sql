@@ -52,6 +52,8 @@ CREATE TABLE IF NOT EXISTS events (
     default_share_percent   numeric     DEFAULT 10.0,
     venue_share_percent     numeric     DEFAULT 10.0,
     organizer_share_percent numeric     DEFAULT 0.0,
+    registration_fee        numeric     NOT NULL DEFAULT 0 CHECK (registration_fee >= 0),
+    tnc_text                text,
     status                  text        NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'COMPLETED')),
     is_active               boolean     DEFAULT true,
     created_at              timestamptz DEFAULT now()
@@ -60,10 +62,14 @@ CREATE TABLE IF NOT EXISTS events (
 -- Safe migration columns for existing databases
 ALTER TABLE events ADD COLUMN IF NOT EXISTS venue_share_percent numeric DEFAULT 10.0;
 ALTER TABLE events ADD COLUMN IF NOT EXISTS organizer_share_percent numeric DEFAULT 0.0;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS registration_fee numeric NOT NULL DEFAULT 0;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS tnc_text text;
 ALTER TABLE events ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'ACTIVE';
 DO $$ BEGIN
   ALTER TABLE events DROP CONSTRAINT IF EXISTS events_status_check;
   ALTER TABLE events ADD CONSTRAINT events_status_check CHECK (status IN ('ACTIVE', 'COMPLETED'));
+  ALTER TABLE events DROP CONSTRAINT IF EXISTS events_registration_fee_check;
+  ALTER TABLE events ADD CONSTRAINT events_registration_fee_check CHECK (registration_fee >= 0);
 EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 DO $$ BEGIN
@@ -978,18 +984,31 @@ END $$;
 -- -----------------------------------------------------------------------------
 -- RPC 1: get_open_events_for_application() -> public active events list
 -- -----------------------------------------------------------------------------
+DROP FUNCTION IF EXISTS get_open_events_for_application();
 CREATE OR REPLACE FUNCTION get_open_events_for_application()
 RETURNS TABLE (
-    id          uuid,
-    name        text,
-    event_dates text,
-    venue       text
+    id                    uuid,
+    name                  text,
+    event_dates           text,
+    venue                 text,
+    registration_fee      numeric,
+    default_venue_cut_pct numeric,
+    default_eo_cut_pct    numeric,
+    tnc_text              text
 )
 LANGUAGE sql
 SECURITY DEFINER
 SET search_path = public, extensions
 AS $$
-    SELECT e.id, e.name, e.event_dates, e.venue
+    SELECT
+        e.id,
+        e.name,
+        e.event_dates,
+        e.venue,
+        COALESCE(e.registration_fee, 0) AS registration_fee,
+        COALESCE(e.venue_share_percent, 10) AS default_venue_cut_pct,
+        COALESCE(e.organizer_share_percent, 0) AS default_eo_cut_pct,
+        e.tnc_text
     FROM events e
     WHERE UPPER(COALESCE(e.status, CASE WHEN COALESCE(e.is_active, true) THEN 'ACTIVE' ELSE 'COMPLETED' END)) = 'ACTIVE'
     ORDER BY e.created_at DESC;

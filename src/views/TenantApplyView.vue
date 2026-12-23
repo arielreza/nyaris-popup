@@ -13,8 +13,14 @@ import {
   Info,
   Sparkles,
   ExternalLink,
+  Banknote,
+  Percent,
+  FileText,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-vue-next'
 import { supabase } from '@/lib/supabase.js'
+import { formatRupiah } from '@/lib/currency.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -53,6 +59,15 @@ const form = ref({
 const submitting = ref(false)
 const submitError = ref('')
 const submittedResult = ref(null)
+const agreedTnc = ref(false)
+const tncOpen = ref(true)
+
+const DEFAULT_TNC_POINTS = [
+  'Pembayaran biaya registrasi / commitment fee (jika ada) hanya dilakukan setelah brand dinyatakan lolos kurasi oleh panitia.',
+  'Penempatan nomor & posisi booth diatur sepenuhnya oleh tim penyelenggara sesuai layout venue.',
+  'Seluruh transaksi penjualan di lokasi wajib dicatat melalui kasir terpusat PopUpPOS.',
+  'Settlement / pencairan hasil penjualan bersih tenant dilakukan maksimal H+1 hingga H+2 setelah acara selesai.',
+]
 
 // ─── Computed ─────────────────────────────────────────────────────────────────
 const routeEventId = computed(() => {
@@ -66,6 +81,30 @@ const isEventLocked = computed(() => {
 
 const selectedEvent = computed(() => {
   return openEvents.value.find((ev) => ev.id === selectedEventId.value) || null
+})
+
+const selectedEventFee = computed(() => {
+  return Math.max(0, Number(selectedEvent.value?.registration_fee ?? 0))
+})
+
+const selectedEventVenueCut = computed(() => {
+  return Math.max(0, Number(selectedEvent.value?.default_venue_cut_pct ?? 10))
+})
+
+const selectedEventEoCut = computed(() => {
+  return Math.max(0, Number(selectedEvent.value?.default_eo_cut_pct ?? 0))
+})
+
+const selectedEventTotalCut = computed(() => {
+  return selectedEventVenueCut.value + selectedEventEoCut.value
+})
+
+const selectedEventTenantNetPct = computed(() => {
+  return Math.max(0, 100 - selectedEventTotalCut.value)
+})
+
+watch(selectedEventId, () => {
+  agreedTnc.value = false
 })
 
 // ─── Load Open Events via Public RPC ──────────────────────────────────────────
@@ -161,6 +200,10 @@ async function handleSubmit() {
     submitError.value = 'Nomor WhatsApp PIC wajib diisi dengan nomor yang valid.'
     return
   }
+  if (!agreedTnc.value) {
+    submitError.value = 'Anda wajib menyetujui skema biaya registrasi, bagi hasil, serta syarat & ketentuan event.'
+    return
+  }
 
   submitting.value = true
   try {
@@ -198,6 +241,7 @@ async function handleSubmit() {
 function resetForAnotherBrand() {
   submittedResult.value = null
   submitError.value = ''
+  agreedTnc.value = false
   form.value = {
     brand_name: '',
     category: 'Food & Beverage',
@@ -419,12 +463,77 @@ onMounted(() => {
           </div>
         </div>
 
-        <!-- No Upfront Payment Info Callout -->
-        <div class="flex items-start gap-2.5 p-3.5 rounded-xl bg-light-secondary-container/40 border border-light-primary/25 text-xs text-light-on-surface">
-          <Info class="w-4 h-4 text-light-primary shrink-0 mt-0.5" />
-          <p class="leading-relaxed">
-            <strong>Gratis daftar &amp; tanpa pilih slot booth di awal.</strong> Penempatan nomor booth dan skema bagi hasil akan ditentukan oleh panitia setelah brand Anda lolos kurasi.
-          </p>
+        <!-- Dynamic Registration Fee & Revenue-Share Summary Card -->
+        <div
+          v-if="selectedEvent"
+          class="rounded-xl bg-light-surface-container-low border border-light-primary/30 p-4 sm:p-5 space-y-3.5"
+        >
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <span class="font-label text-xs font-bold uppercase tracking-wider text-light-primary">
+              Ringkasan Biaya &amp; Skema Bagi Hasil
+            </span>
+            <span class="font-label text-[11px] font-semibold text-light-on-surface-variant">
+              {{ selectedEvent.name }}
+            </span>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <!-- Biaya Registrasi -->
+            <div class="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-3.5 flex flex-col justify-between gap-1.5">
+              <div class="flex items-center gap-1.5 text-xs font-label font-semibold text-light-on-surface-variant">
+                <Banknote class="w-4 h-4 text-light-primary shrink-0" />
+                <span>Biaya Registrasi</span>
+              </div>
+              <div class="flex items-center gap-2 flex-wrap">
+                <span
+                  v-if="selectedEventFee === 0"
+                  class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-light-secondary-container text-light-primary font-label text-sm font-bold"
+                >
+                  Gratis
+                </span>
+                <span
+                  v-else
+                  class="font-mono text-lg font-bold text-light-on-surface tabular-nums"
+                >
+                  {{ formatRupiah(selectedEventFee) }}
+                </span>
+              </div>
+              <p class="text-[11px] text-light-on-surface-variant font-body">
+                {{ selectedEventFee === 0 ? 'Tanpa biaya komitmen / pendaftaran' : 'Dibayarkan setelah lolos kurasi' }}
+              </p>
+            </div>
+
+            <!-- Skema Bagi Hasil -->
+            <div class="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-3.5 flex flex-col justify-between gap-1.5">
+              <div class="flex items-center gap-1.5 text-xs font-label font-semibold text-light-on-surface-variant">
+                <Percent class="w-4 h-4 text-light-primary shrink-0" />
+                <span>Skema Bagi Hasil</span>
+              </div>
+              <div v-if="selectedEventTotalCut === 0">
+                <p class="font-mono text-sm font-bold text-light-primary tabular-nums">
+                  0% (Tenant Terima 100%)
+                </p>
+              </div>
+              <div v-else class="space-y-0.5">
+                <p class="font-mono text-xs text-light-on-surface-variant tabular-nums">
+                  Venue {{ selectedEventVenueCut }}% + Organizer {{ selectedEventEoCut }}% = <strong class="text-light-on-surface">Total {{ selectedEventTotalCut }}%</strong>
+                </p>
+                <p class="font-mono text-sm font-bold text-light-primary tabular-nums">
+                  Tenant Terima {{ selectedEventTenantNetPct }}%
+                </p>
+              </div>
+              <p class="text-[11px] text-light-on-surface-variant font-body">
+                Otomatis terhitung di sistem PopUpPOS
+              </p>
+            </div>
+          </div>
+
+          <div class="flex items-start gap-2 text-[11px] text-light-on-surface-variant font-body pt-0.5">
+            <Info class="w-3.5 h-3.5 text-light-primary shrink-0 mt-0.5" />
+            <p class="leading-relaxed">
+              Skema bagi hasil dapat berbeda per kategori dan akan dikonfirmasi ulang saat lolos kurasi. Penempatan nomor booth diatur oleh panitia.
+            </p>
+          </div>
         </div>
 
         <!-- Section: Brand Info -->
@@ -585,6 +694,55 @@ onMounted(() => {
           </div>
         </div>
 
+        <!-- Section: Syarat & Ketentuan (TnC) Accordion -->
+        <div
+          v-if="selectedEvent"
+          class="rounded-xl bg-light-surface-container-low border border-light-outline-variant overflow-hidden"
+        >
+          <button
+            type="button"
+            @click="tncOpen = !tncOpen"
+            class="w-full px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-light-surface-container transition-colors cursor-pointer"
+            :aria-expanded="tncOpen"
+          >
+            <span class="inline-flex items-center gap-2 font-label text-xs font-bold uppercase tracking-wider text-light-on-surface">
+              <FileText class="w-4 h-4 text-light-primary shrink-0" />
+              Syarat &amp; Ketentuan (TnC) Event
+            </span>
+            <ChevronUp v-if="tncOpen" class="w-4 h-4 text-light-on-surface-variant shrink-0" />
+            <ChevronDown v-else class="w-4 h-4 text-light-on-surface-variant shrink-0" />
+          </button>
+
+          <div
+            v-if="tncOpen"
+            class="px-4 pb-4 pt-2 border-t border-light-outline-variant bg-light-surface-container-lowest text-xs text-light-on-surface-variant font-body leading-relaxed"
+          >
+            <div
+              v-if="selectedEvent.tnc_text && selectedEvent.tnc_text.trim()"
+              class="whitespace-pre-line text-light-on-surface"
+            >
+              {{ selectedEvent.tnc_text.trim() }}
+            </div>
+            <ul v-else class="list-disc pl-4 space-y-1.5 text-light-on-surface">
+              <li v-for="(pt, idx) in DEFAULT_TNC_POINTS" :key="idx">
+                {{ pt }}
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <!-- Mandatory Agreement Checkbox -->
+        <label class="flex items-start gap-3 p-3.5 rounded-xl bg-light-surface-container-low border border-light-outline-variant hover:border-light-primary/60 transition-colors cursor-pointer select-none">
+          <input
+            v-model="agreedTnc"
+            type="checkbox"
+            class="mt-0.5 w-4 h-4 rounded text-light-primary focus:ring-light-primary border-light-outline-variant accent-light-primary cursor-pointer shrink-0"
+          />
+          <span class="text-xs font-body text-light-on-surface leading-relaxed">
+            Saya telah membaca dan menyetujui skema biaya registrasi, bagi hasil, serta syarat &amp; ketentuan event ini. <span class="text-light-error font-bold">*</span>
+          </span>
+        </label>
+
         <!-- Validation / Submit Error -->
         <div
           v-if="submitError"
@@ -598,7 +756,7 @@ onMounted(() => {
         <!-- Submit Button -->
         <button
           type="submit"
-          :disabled="submitting || !selectedEventId"
+          :disabled="submitting || !selectedEventId || !agreedTnc"
           class="w-full py-3.5 px-5 rounded-md bg-light-primary hover:bg-light-primary-container disabled:opacity-50 disabled:cursor-not-allowed text-light-on-primary font-label font-bold text-sm shadow-sm transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99]"
         >
           <Loader2 v-if="submitting" class="w-4 h-4 animate-spin" />

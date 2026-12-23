@@ -262,6 +262,8 @@ const newEvent = ref({
   venue: '',
   venue_share_percent: 10,
   organizer_share_percent: 0,
+  registration_fee: 0,
+  tnc_text: '',
 })
 
 const newEventTotalCut = computed(() => {
@@ -591,10 +593,17 @@ async function createEvent() {
   }
   const venueShare = Number(newEvent.value.venue_share_percent ?? 10)
   const orgShare = Number(newEvent.value.organizer_share_percent ?? 0)
+  const regFee = Number(newEvent.value.registration_fee || 0)
   const shareError = validateSharePercentages(venueShare, orgShare)
   if (shareError) {
     createEventError.value = shareError
     showToast('error', shareError)
+    return
+  }
+  if (!Number.isFinite(regFee) || regFee < 0) {
+    const feeErr = 'Biaya registrasi tidak boleh bernilai negatif.'
+    createEventError.value = feeErr
+    showToast('error', feeErr)
     return
   }
 
@@ -612,6 +621,8 @@ async function createEvent() {
         default_share_percent: totalDefaultShare,
         venue_share_percent: venueShare,
         organizer_share_percent: orgShare,
+        registration_fee: regFee,
+        tnc_text: newEvent.value.tnc_text?.trim() || null,
         status: 'ACTIVE',
         is_active: true,
       }
@@ -627,7 +638,7 @@ async function createEvent() {
   events.value = globalEvents.value
   selectedEventId.value = data.id
   setGlobalEventId(data.id)
-  newEvent.value = { name: '', venue: '', venue_share_percent: 10, organizer_share_percent: 0 }
+  newEvent.value = { name: '', venue: '', venue_share_percent: 10, organizer_share_percent: 0, registration_fee: 0, tnc_text: '' }
   const today = getLocalDateString()
   eventStartDate.value = today
   eventEndDate.value = today
@@ -763,6 +774,8 @@ const editEventForm = ref({
   event_dates: '',
   venue_share_percent: 10,
   organizer_share_percent: 0,
+  registration_fee: 0,
+  tnc_text: '',
   status: 'ACTIVE',
   syncTenants: true,
 })
@@ -790,6 +803,8 @@ function openEditEvent() {
     event_dates: selectedEvent.value.event_dates || '',
     venue_share_percent: Number(selectedEvent.value.venue_share_percent ?? 10),
     organizer_share_percent: Number(selectedEvent.value.organizer_share_percent ?? 0),
+    registration_fee: Number(selectedEvent.value.registration_fee ?? 0),
+    tnc_text: selectedEvent.value.tnc_text || '',
     status: selectedEvent.value.status || (selectedEvent.value.is_active === false ? 'COMPLETED' : 'ACTIVE'),
     syncTenants: true,
   }
@@ -807,10 +822,17 @@ async function saveEditEvent() {
 
   const venueShare = Number(editEventForm.value.venue_share_percent ?? 10)
   const orgShare = Number(editEventForm.value.organizer_share_percent ?? 0)
+  const regFee = Number(editEventForm.value.registration_fee || 0)
   const shareError = validateSharePercentages(venueShare, orgShare)
   if (shareError) {
     editEventError.value = shareError
     showToast('error', shareError)
+    return
+  }
+  if (!Number.isFinite(regFee) || regFee < 0) {
+    const feeErr = 'Biaya registrasi tidak boleh bernilai negatif.'
+    editEventError.value = feeErr
+    showToast('error', feeErr)
     return
   }
 
@@ -830,6 +852,8 @@ async function saveEditEvent() {
       venue_share_percent: venueShare,
       organizer_share_percent: orgShare,
       default_share_percent: totalShare,
+      registration_fee: regFee,
+      tnc_text: editEventForm.value.tnc_text?.trim() || null,
       status: finalStatus,
       is_active: finalStatus === 'ACTIVE',
     })
@@ -2719,6 +2743,10 @@ async function copyTenantWaSummary(row) {
             <span v-if="selectedEvent.event_dates" class="font-body text-body-sm text-light-primary">
               Jadwal: <strong>{{ selectedEvent.event_dates }}</strong>
             </span>
+
+            <span class="font-mono text-mono-sm px-gutter-md py-gutter-xs rounded-full bg-light-secondary-container/50 border border-light-primary/25 text-light-primary tabular-nums font-semibold">
+              Biaya Registrasi: {{ Number(selectedEvent.registration_fee || 0) > 0 ? formatRupiah(selectedEvent.registration_fee) : 'Gratis' }}
+            </span>
           </div>
         </section>
 
@@ -2764,6 +2792,18 @@ async function copyTenantWaSummary(row) {
                 <label class="text-xs font-label font-semibold text-light-on-surface-variant">Tanggal Pelaksanaan (Rentang Kalender)</label>
                 <DateRangePicker v-model:start="eventStartDate" v-model:end="eventEndDate" />
               </div>
+              <div class="space-y-1">
+                <label class="text-xs font-label font-semibold text-light-on-surface-variant">Biaya Registrasi / Commitment Fee (Rp)</label>
+                <input
+                  v-model.number="newEvent.registration_fee"
+                  type="number"
+                  min="0"
+                  step="5000"
+                  placeholder="0"
+                  class="w-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-light-primary focus:border-light-primary tabular-nums font-mono"
+                />
+                <p class="text-[11px] text-light-on-surface-variant">Isi 0 jika gratis</p>
+              </div>
               <div class="space-y-1.5 sm:col-span-2">
                 <div class="flex items-center justify-between flex-wrap gap-2">
                   <label class="text-xs font-label font-semibold text-light-on-surface-variant">Skema Default Bagi Hasil (3-Way Split)</label>
@@ -2801,6 +2841,16 @@ async function copyTenantWaSummary(row) {
                     />
                   </div>
                 </div>
+              </div>
+              <div class="space-y-1 sm:col-span-2">
+                <label class="text-xs font-label font-semibold text-light-on-surface-variant">Syarat &amp; Ketentuan (TnC) Event (Opsional)</label>
+                <textarea
+                  v-model="newEvent.tnc_text"
+                  rows="4"
+                  placeholder="1. Jam loading &amp; bongkar...&#10;2. Transaksi menggunakan kasir terpusat PopUpPOS.&#10;3. Settlement / pencairan hasil penjualan H+1/H+2.&#10;4. Biaya registrasi dibayarkan setelah lolos kurasi (non-refundable)."
+                  class="w-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface rounded-md px-3 py-2 text-sm font-body focus:outline-none focus:ring-2 focus:ring-light-primary focus:border-light-primary placeholder:text-light-on-surface-variant/70 resize-y"
+                />
+                <p class="text-[11px] text-light-on-surface-variant">Ditampilkan pada halaman pendaftaran tenant publik (/apply). Jika dikosongkan, sistem akan menampilkan poin TnC standar.</p>
               </div>
             </div>
             <div v-if="createEventError" class="text-sm text-light-error bg-light-error-container/20 border border-light-error/30 rounded-md px-3 py-2">
@@ -2867,7 +2917,7 @@ async function copyTenantWaSummary(row) {
                   class="w-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-light-primary"
                 />
               </div>
-              <div class="space-y-1 sm:col-span-2">
+              <div class="space-y-1">
                 <label class="text-xs font-label font-semibold text-light-on-surface-variant">Status Event</label>
                 <select
                   v-model="editEventForm.status"
@@ -2876,6 +2926,18 @@ async function copyTenantWaSummary(row) {
                   <option value="ACTIVE">ACTIVE (Sedang Berjalan / Kasir Aktif)</option>
                   <option value="COMPLETED">COMPLETED (Selesai / Diarsipkan dari Kasir)</option>
                 </select>
+              </div>
+              <div class="space-y-1">
+                <label class="text-xs font-label font-semibold text-light-on-surface-variant">Biaya Registrasi / Commitment Fee (Rp)</label>
+                <input
+                  v-model.number="editEventForm.registration_fee"
+                  type="number"
+                  min="0"
+                  step="5000"
+                  placeholder="0"
+                  class="w-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-light-primary tabular-nums font-mono"
+                />
+                <p class="text-[11px] text-light-on-surface-variant">Isi 0 jika gratis</p>
               </div>
               <div class="space-y-1 sm:col-span-2">
                 <div class="flex items-center justify-between flex-wrap gap-2 mb-1">
@@ -2940,6 +3002,18 @@ async function copyTenantWaSummary(row) {
                     />
                   </div>
                 </div>
+              </div>
+
+              <!-- Syarat & Ketentuan (TnC) -->
+              <div class="space-y-1 sm:col-span-2">
+                <label class="text-xs font-label font-semibold text-light-on-surface-variant">Syarat &amp; Ketentuan (TnC) Event (Opsional)</label>
+                <textarea
+                  v-model="editEventForm.tnc_text"
+                  rows="4"
+                  placeholder="1. Jam loading &amp; bongkar...&#10;2. Transaksi menggunakan kasir terpusat PopUpPOS.&#10;3. Settlement / pencairan hasil penjualan H+1/H+2.&#10;4. Biaya registrasi dibayarkan setelah lolos kurasi (non-refundable)."
+                  class="w-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface rounded-md px-3 py-2 text-sm font-body focus:outline-none focus:ring-2 focus:ring-light-primary placeholder:text-light-on-surface-variant/70 resize-y"
+                />
+                <p class="text-[11px] text-light-on-surface-variant">Ditampilkan pada halaman pendaftaran tenant publik (/apply). Jika dikosongkan, sistem akan menampilkan poin TnC standar.</p>
               </div>
 
               <!-- Bulk Sync Checkbox -->
